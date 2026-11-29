@@ -64,10 +64,19 @@ function fakeCtx() {
   };
 }
 
+const TEST_KEY = 'sk-dsh-test-key';
+
 async function withGateway(config, run) {
   const port = await freePort();
   const ctx = fakeCtx();
-  apply(ctx, { host: '127.0.0.1', port, ...config });
+  // 认证默认开启；测试显式给一个密钥，并把 Host 白名单设成测试实际会发的那个。
+  apply(ctx, {
+    host: '127.0.0.1',
+    port,
+    apiKey: TEST_KEY,
+    allowedHosts: [`127.0.0.1:${port}`],
+    ...config,
+  });
   await new Promise((resolve) => setTimeout(resolve, 80));
   try {
     await run({ port });
@@ -80,7 +89,10 @@ async function withGateway(config, run) {
 /** 发一个原始 POST；hideLength 模拟 content-length 缺失、走分块上传的客户端。 */
 function post(port, path, body, { hideLength = false } = {}) {
   return new Promise((resolve, reject) => {
-    const headers = { 'content-type': 'application/json' };
+    const headers = {
+      'content-type': 'application/json',
+      authorization: `Bearer ${TEST_KEY}`,
+    };
     if (hideLength) headers['transfer-encoding'] = 'chunked';
     else headers['content-length'] = Buffer.byteLength(body);
     const req = http.request({ host: '127.0.0.1', port, path, method: 'POST', headers }, (res) => {

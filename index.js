@@ -9,8 +9,10 @@
  */
 
 import http from 'node:http';
-import { appendFileSync } from 'node:fs';
-import { randomUUID } from 'node:crypto';
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 
 export const name = 'dsh-llm-gateway';
 // `attachments` 用于把工具返回的内联图片落成真实附件，让模型能看到图；
@@ -20,7 +22,16 @@ export const inject = ['llm', 'attachments'];
 const DEFAULTS = {
   host: '127.0.0.1',
   port: 8392,
+  // 认证默认**开启**。空串不再表示「不鉴权」，而是「用自动生成的密钥」——
+  // 见 resolveApiKey。空串放行意味着本机任何进程都能白用你已配好的模型额度，
+  // 这是市场审核明确要求整改的一条。
   apiKey: '',
+  // 自动生成的密钥落盘位置。首次启动写入，之后复用。
+  apiKeyFile: '',
+  // 允许的 Host 头。默认只接受回环地址的几种写法，挡掉 DNS rebinding。
+  allowedHosts: [],
+  // 非空时要求 Origin 头（若存在）落在这个列表里，挡掉浏览器跨站调用。
+  allowedOrigins: [],
   // 请求体上限。Codex 每轮都会把整段历史重发一遍，带图的会话里 base64 图片
   // 会把这一个请求推到几十 MB —— 默认值必须容得下正常的多图历史。
   maxBodyBytes: 256 * 1024 * 1024,
@@ -126,11 +137,64 @@ function normalizeConfig(raw) {
     if (typeof raw.host === 'string' && raw.host !== '') config.host = raw.host;
     if (Number.isInteger(raw.port) && raw.port > 0 && raw.port < 65536) config.port = raw.port;
     if (typeof raw.apiKey === 'string') config.apiKey = raw.apiKey;
+    if (typeof raw.apiKeyFile === 'string') config.apiKeyFile = raw.apiKeyFile;
+    if (Array.isArray(raw.allowedHosts)) {
+      config.allowedHosts = raw.allowedHosts.filter((h) => typeof h === 'string' && h !== '');
+    }
+    if (Array.isArray(raw.allowedOrigins)) {
+      config.allowedOrigins = raw.allowedOrigins.filter((o) => typeof o === 'string' && o !== '');
+    }
     if (Number.isInteger(raw.maxBodyBytes) && raw.maxBodyBytes > 0) config.maxBodyBytes = raw.maxBodyBytes;
     if (Number.isInteger(raw.maxRequestImages) && raw.maxRequestImages > 0) config.maxRequestImages = raw.maxRequestImages;
     if (Number.isInteger(raw.maxRequestImageBytes) && raw.maxRequestImageBytes > 0) config.maxRequestImageBytes = raw.maxRequestImageBytes;
   }
   return config;
+}
+
+/** 回环地址补上端口后的几种合法 Host 写法。 */
+function defaultAllowedHosts(host, port) {
+  const names = ['127.0.0.1', 'localhost', '[::1]'];
+  const hosts = [];
+  for (const name of names) {
+    hosts.push(`${name}:${port}`);
+  }
+  // 少数客户端省掉默认端口，这里对 80 也留一条口子（实际端口另有条目）。
+  if (port !== 80) hosts.push(...names.map((name) => `${name}:80`));
+  void host;
+  return hosts;
+}
+
+/**
+ * 解析出这次真正用于校验的 API key。
+ *
+ * 规则：
+ * - `apiKey` 非空 → 用它。用户显式配置的优先。
+ * - `apiKey` 为空 → 用 `apiKeyFile` 里保存的密钥；文件不存在就生成一个 32 字节
+ *   随机串并以 600 权限写入。这样「默认安全」不会变成「默认不可用」：密钥就在
+ *   本机那个文件里，客户端照抄即可，不需要用户每次手填。
+ *
+ * 返回 `{ key, generated }`，`generated` 为 true 时调用方应把路径打到日志里。
+ */
+function resolveApiKey(config) {
+  if (config.apiKey !== '') return { key: config.apiKey, filePath: undefined, generated: false };
+  const filePath = config.apiKeyFile !== ''
+    ? config.apiKeyFile
+    : join(homedir(), '.dsh', 'dsh-llm-gateway.key');
+  try {
+    const existing = readFileSync(filePath, 'utf8').trim();
+    if (existing !== '') return { key: existing, filePath, generated: false };
+  } catch {
+    // 文件不存在或读不到：生成新的。
+  }
+  const key = `sk-dsh-${randomBytes(24).toString('base64url')}`;
+  try {
+    mkdirSync(join(filePath, '..'), { recursive: true, mode: 0o700 });
+    writeFileSync(filePath, `${key}\n`, { mode: 0o600 });
+  } catch {
+    // 写不进去也要能跑：密钥留在内存里，退化为「本次进程有效」。
+    return { key, filePath, generated: true };
+  }
+  return { key, filePath, generated: true };
 }
 
 /** 字节数 → 便于读的 MB/KB，用于日志。 */
@@ -1612,6 +1676,19 @@ export function apply(ctx, rawConfig) {
     } catch { /* 日志失败不影响主流程 */ }
   };
 
+  // 认证与来源限制。默认开启：密钥自动生成到 apiKeyFile，Host 只接受回环。
+  const { key: apiKey, filePath: apiKeyFile, generated: apiKeyGenerated } = resolveApiKey(config);
+  const allowedHosts = (config.allowedHosts.length > 0
+    ? config.allowedHosts
+    : defaultAllowedHosts(config.host, config.port)
+  ).map((h) => h.toLowerCase());
+  const allowedOrigins = config.allowedOrigins.map((o) => o.toLowerCase());
+  if (apiKeyGenerated) {
+    log(`已生成新的 API 密钥并写入 ${apiKeyFile ?? '(仅本次进程)'}；客户端请用 Authorization: Bearer <该文件内容>`);
+  }
+  log(`认证已启用；允许的 Host：${allowedHosts.join(', ')}`);
+  if (allowedOrigins.length > 0) log(`允许的 Origin：${allowedOrigins.join(', ')}`);
+
   let cache = [];
   let cacheAt = 0;
   let inflight = null;
@@ -1777,9 +1854,44 @@ export function apply(ctx, rawConfig) {
     return undefined;
   }
 
+  /**
+   * 校验 bearer token。
+   *
+   * 用 `timingSafeEqual` 而不是 `===`：字符串比较会在第一个不同的字节提前返回，
+   * 远程可达的端点上那是可测量的时间侧信道。
+   */
   function authorized(request) {
-    if (config.apiKey === '') return true;
-    return request.headers.get('authorization') === `Bearer ${config.apiKey}`;
+    const header = request.headers.get('authorization') ?? '';
+    const prefix = 'Bearer ';
+    if (!header.startsWith(prefix)) return false;
+    const presented = header.slice(prefix.length);
+    const expected = apiKey;
+    const a = Buffer.from(presented, 'utf8');
+    const b = Buffer.from(expected, 'utf8');
+    if (a.length !== b.length) return false;
+    return timingSafeEqual(a, b);
+  }
+
+  /**
+   * 校验 Host 与 Origin。
+   *
+   * Host 挡 DNS rebinding：攻击者把自己的域名解析到 127.0.0.1，浏览器就会把
+   * 请求当成同源发过来，Host 是攻击者的域名。只接受回环的几种写法即可挡住。
+   *
+   * Origin 挡跨站页面调用：浏览器会带上 Origin，命令行工具一般不带，所以
+   * 只校验「存在且不在白名单」的情况。
+   */
+  function hostAllowed(request) {
+    const host = (request.headers.get('host') ?? '').toLowerCase();
+    if (host === '') return false;
+    return allowedHosts.includes(host);
+  }
+
+  function originAllowed(request) {
+    const origin = request.headers.get('origin');
+    if (origin === null || origin === '') return true;
+    if (allowedOrigins.length === 0) return false;
+    return allowedOrigins.includes(origin.toLowerCase());
   }
 
   async function handle(request) {
@@ -1787,6 +1899,22 @@ export function apply(ctx, rawConfig) {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/u, '') || '/';
 
+    if (!hostAllowed(request)) {
+      return json({
+        error: {
+          message: `host "${request.headers.get('host') ?? ''}" is not allowed; set allowedHosts to permit it`,
+          type: 'invalid_request_error',
+        },
+      }, 421);
+    }
+    if (!originAllowed(request)) {
+      return json({
+        error: {
+          message: `origin "${request.headers.get('origin') ?? ''}" is not allowed; set allowedOrigins to permit it`,
+          type: 'invalid_request_error',
+        },
+      }, 403);
+    }
     if (!authorized(request)) {
       return json({ error: { message: 'missing or invalid bearer token', type: 'authentication_error' } }, 401);
     }

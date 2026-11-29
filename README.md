@@ -105,14 +105,18 @@ bundle 自带 `cordis.patch.yml`，安装时自动插入插件行，不需要手
       config:
         host: '127.0.0.1'
         port: 8392
-        apiKey: ''
+        # apiKey 留空即可：首次启动会自动生成密钥写入 apiKeyFile
+        # （默认 ~/.dsh/dsh-llm-gateway.key，权限 600），日志会打路径。
 ```
 
 | 字段 | 默认 | 说明 |
 |---|---|---|
 | `host` | `127.0.0.1` | 绑定地址。默认只绑回环，局域网内其它机器访问不到 |
 | `port` | `8392` | 监听端口；非法值静默回退到默认值，不会报错 |
-| `apiKey` | 空 | 为空表示不鉴权；非空时要求 `Authorization: Bearer <key>` 全串精确匹配 |
+| `apiKey` | 空 | **认证默认开启**。留空时自动生成并落盘；非空时用你给的值 |
+| `apiKeyFile` | `~/.dsh/dsh-llm-gateway.key` | 自动生成密钥的保存位置 |
+| `allowedHosts` | 回环的几种写法（含端口） | 允许的 `Host` 头，挡 DNS rebinding；非白名单回 421 |
+| `allowedOrigins` | 空（只允许不带 Origin 的请求） | 允许的 `Origin`，挡跨站页面调用；不匹配回 403 |
 | `maxBodyBytes` | 256 MiB | 单个请求体上限。Codex 每轮重发整段历史，带图会话会很大；超过就回 413。缩小它是给暴露到公网的实例加一道闸 |
 | `maxRequestImages` | `50` | 一条请求允许携带的图片数量上限；超过时省略最老的。与 DSH pi-ai 适配器的默认值对齐 |
 | `maxRequestImageBytes` | `20 MiB` | 一条请求的图片 base64 载荷总量上限；超过时省略最老的。留 5% 余量以吸收适配器重新编码的差异 |
@@ -122,11 +126,35 @@ bundle 自带 `cordis.patch.yml`，安装时自动插入插件行，不需要手
 
 ### 安全边界
 
-- 默认只绑 `127.0.0.1`，外部网络进不来。改 `host` 前先想清楚：这个端点会让调用方以你的账号配额随意调用模型。
-- `apiKey` 是**明文全串比较**，不是哈希、不带时效：别把它写进会共享出去的配置。
-- 网关**不实现 CORS**，也没有 `OPTIONS` 预检分支。浏览器页面直连会被同源策略挡住；
-  要跨源请自己在前面放一层反向代理，不要指望这里放宽。
-- 网关不落盘任何上游凭据；唯一的持久副作用是一条本地日志（见[排障](#排障)）。
+网关默认就是「只有本机、且知道密钥的客户端能用」。三层都默认开：
+
+1. **绑定**只到 `127.0.0.1`，外部网络进不来。改 `host` 前先想清楚：这个端点会让调用方
+   以你的账号配额随意调用模型。
+2. **认证默认开启**。`apiKey` 留空不等于放行——首次启动会生成一个随机密钥，
+   写入 `~/.dsh/dsh-llm-gateway.key`（权限 `600`），路径打在日志里。客户端带上：
+
+   ```bash
+   curl -H "Authorization: Bearer $(cat ~/.dsh/dsh-llm-gateway.key)" \
+        http://127.0.0.1:8392/v1/models
+   ```
+
+   密钥比较用 `timingSafeEqual`，不是会提前返回的字符串比较。
+3. **Host 与 Origin 都校验**。`Host` 只接受回环的几种写法（挡 DNS rebinding：
+   攻击者把自己的域名解析到 `127.0.0.1`，浏览器就会当成同源发过来）；`Origin` 存在时
+   必须在 `allowedOrigins` 里（挡跨站页面调用）。命令行客户端一般不带 `Origin`，不受影响。
+
+跨源访问需要放行时，把来源写进 `allowedOrigins`，不要改成放行 `*`：
+
+```yaml
+config:
+  allowedOrigins:
+    - 'http://127.0.0.1:3000'
+```
+
+其余说明：
+
+- 网关不落盘任何上游凭据；持久副作用只有日志与上面那个密钥文件。
+- 换密钥：删掉 `~/.dsh/dsh-llm-gateway.key` 再重启，会生成新的；客户端记得同步更新。
 
 ## 端点
 
@@ -350,10 +378,11 @@ wire_api = "responses"
 ## 开发与测试
 
 ```bash
-npm test        # 等价于下面三条
+npm test        # 等价于下面四条
 node tests/stream-failure.mjs
 node tests/body-limit.mjs
 node tests/image-budget.mjs
+node tests/auth.mjs
 ```
 
 `stream-failure.mjs` 六个用例覆盖流式失败上报的回归：上游失败必须发 `response.failed` / `error` 帧
@@ -365,6 +394,10 @@ node tests/image-budget.mjs
 
 `image-budget.mjs` 四个用例覆盖路由图片预算：数量超限时省略最老的并保留最新的；
 base64 字节超限时同样触发省略；未超限时一张不动；省略后确实落在预算内。
+
+`auth.mjs` 十个用例覆盖认证与来源限制：无 token / 错误 token 回 401；非白名单 Host 回 421；
+Origin 不在白名单回 403；不带 Origin 的命令行客户端不受影响；未配置 `apiKey` 时自动生成
+密钥并以 `600` 权限落盘；显式配置的密钥优先。
 
 未覆盖的部分（改代码时自己补测）：请求转换与配对修复、槽位换算、路由解析、附件落地、状态码映射表、
 认证。

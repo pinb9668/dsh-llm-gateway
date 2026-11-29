@@ -24,9 +24,26 @@ a Config schema, so all values are read from the plugin config with defaults.
 Unknown keys are ignored silently. `maxBodyBytes` defaults to 256 MiB: Codex resends
 the whole history every turn, and image-heavy conversations get large quickly.
 
-All routes require `Authorization: Bearer <apiKey>` when `apiKey` is non-empty,
-including `/healthz`. The gateway sets no CORS headers and has no `OPTIONS`
-handler; put a reverse proxy in front if you need cross-origin access.
+## Authentication and origin checks
+
+Authentication is on by default. Leaving `apiKey` empty does **not** mean "no
+auth": on first start the gateway generates a random key and writes it to
+`apiKeyFile` (default `~/.dsh/dsh-llm-gateway.key`, mode `600`), logging the path.
+Clients send `Authorization: Bearer <that key>`; the comparison uses
+`timingSafeEqual`, not an early-returning string compare.
+
+Two more checks run before routing:
+
+- **Host** must be in `allowedHosts`, which defaults to the loopback spellings
+  with the configured port. A mismatch returns 421. This blocks DNS rebinding:
+  an attacker's domain resolving to `127.0.0.1` makes the browser treat the
+  request as same-origin.
+- **Origin**, when present, must be in `allowedOrigins` (403 otherwise). Command
+  line clients and SDKs normally send no Origin, so they are unaffected. An empty
+  `allowedOrigins` means "no cross-origin callers" rather than "allow all".
+
+The gateway sets no CORS headers and has no `OPTIONS` handler; to permit a
+same-machine page, list it in `allowedOrigins` rather than loosening this.
 
 ## Grouped model ids
 
@@ -209,6 +226,11 @@ and `retry-after: 0`; a missing `content-length` (chunked upload) is still count
 `node tests/image-budget.mjs` runs four cases for the route image budget: oldest
 occurrences are omitted first while the newest are kept; a byte overflow also triggers
 omission; nothing is touched below the budget; and the result really fits.
+
+`node tests/auth.mjs` runs ten cases for authentication and origin checks: missing
+or wrong token returns 401; a non-allowlisted Host returns 421; an origin outside
+`allowedOrigins` returns 403; clients without an Origin header still work; leaving
+`apiKey` empty generates a key file with mode 600; and an explicit key wins.
 
 Conversion, pairing repair, slots, routing, attachments and the status map are not
 covered.
