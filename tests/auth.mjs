@@ -172,14 +172,21 @@ test('没有 Origin 头的命令行客户端不受影响', async () => {
   });
 });
 
-test('未配置 apiKey 时自动生成密钥并落盘（600 权限）', async () => {
+test('默认不要求 token：现有客户端升级后不会被打断', async () => {
+  await withGateway({}, async ({ port }) => {
+    const res = await request(port);
+    assert.equal(res.status, 200, '未开启 requireAuth 时必须免认证放行');
+    assert.match(res.text, /"ok":true/);
+  });
+});
+
+test('requireAuth 打开后自动生成密钥并落盘（600 权限）', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'gateway-key-'));
   const keyFile = join(dir, 'gateway.key');
   try {
-    await withGateway({ apiKeyFile: keyFile }, async ({ port }) => {
-      // 未带认证 → 401，说明确实生成了密钥而不是放行
+    await withGateway({ requireAuth: true, apiKeyFile: keyFile }, async ({ port }) => {
       const denied = await request(port);
-      assert.equal(denied.status, 401, '未配置 apiKey 时不能裸放行');
+      assert.equal(denied.status, 401, 'requireAuth 打开后无 token 必须 401');
 
       const key = readFileSync(keyFile, 'utf8').trim();
       assert.ok(key.length >= 20, `生成的密钥太短：${key.length}`);

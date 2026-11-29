@@ -113,8 +113,9 @@ bundle 自带 `cordis.patch.yml`，安装时自动插入插件行，不需要手
 |---|---|---|
 | `host` | `127.0.0.1` | 绑定地址。默认只绑回环，局域网内其它机器访问不到 |
 | `port` | `8392` | 监听端口；非法值静默回退到默认值，不会报错 |
-| `apiKey` | 空 | **认证默认开启**。留空时自动生成并落盘；非空时用你给的值 |
-| `apiKeyFile` | `~/.dsh/dsh-llm-gateway.key` | 自动生成密钥的保存位置 |
+| `apiKey` | 空 | 留空且 `requireAuth` 关闭时不校验 token；填了值则要求 `Authorization: Bearer <该值>` |
+| `requireAuth` | `false` | 设为 `true` 强制校验 token；此时 `apiKey` 留空会自动生成并落盘 |
+| `apiKeyFile` | `~/.dsh/dsh-llm-gateway.key` | `requireAuth` 打开时自动生成密钥的保存位置 |
 | `allowedHosts` | 回环的几种写法（含端口） | 允许的 `Host` 头，挡 DNS rebinding；非白名单回 421 |
 | `allowedOrigins` | 空（只允许不带 Origin 的请求） | 允许的 `Origin`，挡跨站页面调用；不匹配回 403 |
 | `maxBodyBytes` | 256 MiB | 单个请求体上限。Codex 每轮重发整段历史，带图会话会很大；超过就回 413。缩小它是给暴露到公网的实例加一道闸 |
@@ -126,22 +127,32 @@ bundle 自带 `cordis.patch.yml`，安装时自动插入插件行，不需要手
 
 ### 安全边界
 
-网关默认就是「只有本机、且知道密钥的客户端能用」。三层都默认开：
+默认配置下，**不需要任何凭据**就能用——这一点是有意保持的，因为现成的客户端
+（Codex、SDK、脚本）都是零配置直连，升级不该把它们打断。真正危险的两类场景由另外两道
+校验挡住，它们默认就开着：
 
 1. **绑定**只到 `127.0.0.1`，外部网络进不来。改 `host` 前先想清楚：这个端点会让调用方
    以你的账号配额随意调用模型。
-2. **认证默认开启**。`apiKey` 留空不等于放行——首次启动会生成一个随机密钥，
-   写入 `~/.dsh/dsh-llm-gateway.key`（权限 `600`），路径打在日志里。客户端带上：
+2. **Host 必须白名单**。只接受回环的几种写法（`127.0.0.1` / `localhost` / `[::1]`，
+   带配置端口），否则回 421。这条挡的是 DNS rebinding：攻击者把自己的域名解析到
+   `127.0.0.1`，浏览器就会把请求当成同源发过来。
+3. **Origin 存在时必须白名单**，否则回 403。这条挡的是浏览器里的跨站页面。命令行客户端
+   一般不带 `Origin`，不受影响。空列表表示「不接受任何跨站调用」，不是「全部放行」。
 
-   ```bash
-   curl -H "Authorization: Bearer $(cat ~/.dsh/dsh-llm-gateway.key)" \
-        http://127.0.0.1:8392/v1/models
-   ```
+需要更强隔离（比如同机还有别的用户或不可信程序）时，打开认证：
 
-   密钥比较用 `timingSafeEqual`，不是会提前返回的字符串比较。
-3. **Host 与 Origin 都校验**。`Host` 只接受回环的几种写法（挡 DNS rebinding：
-   攻击者把自己的域名解析到 `127.0.0.1`，浏览器就会当成同源发过来）；`Origin` 存在时
-   必须在 `allowedOrigins` 里（挡跨站页面调用）。命令行客户端一般不带 `Origin`，不受影响。
+```yaml
+config:
+  requireAuth: true          # 首次启动生成密钥到 ~/.dsh/dsh-llm-gateway.key（600）
+```
+
+```bash
+curl -H "Authorization: Bearer $(cat ~/.dsh/dsh-llm-gateway.key)" \
+     http://127.0.0.1:8392/v1/models
+```
+
+也可以在 `apiKey` 里直接填一个自己的值。密钥比较用 `timingSafeEqual`，不是会提前返回的
+字符串比较。
 
 跨源访问需要放行时，把来源写进 `allowedOrigins`，不要改成放行 `*`：
 
@@ -151,10 +162,7 @@ config:
     - 'http://127.0.0.1:3000'
 ```
 
-其余说明：
-
-- 网关不落盘任何上游凭据；持久副作用只有日志与上面那个密钥文件。
-- 换密钥：删掉 `~/.dsh/dsh-llm-gateway.key` 再重启，会生成新的；客户端记得同步更新。
+其余说明：网关不落盘任何上游凭据；持久副作用只有日志（以及开启认证时的密钥文件）。
 
 ## 端点
 
@@ -395,9 +403,10 @@ node tests/auth.mjs
 `image-budget.mjs` 四个用例覆盖路由图片预算：数量超限时省略最老的并保留最新的；
 base64 字节超限时同样触发省略；未超限时一张不动；省略后确实落在预算内。
 
-`auth.mjs` 十个用例覆盖认证与来源限制：无 token / 错误 token 回 401；非白名单 Host 回 421；
-Origin 不在白名单回 403；不带 Origin 的命令行客户端不受影响；未配置 `apiKey` 时自动生成
-密钥并以 `600` 权限落盘；显式配置的密钥优先。
+`auth.mjs` 十一个用例覆盖认证与来源限制：默认不要求 token（升级不打断现有客户端）；
+`requireAuth` 打开后无 token / 错误 token 回 401；非白名单 Host 回 421；Origin 不在白名单
+回 403；不带 Origin 的命令行客户端不受影响；`requireAuth` 下自动生成密钥并以 `600` 权限
+落盘；显式配置的密钥优先。
 
 未覆盖的部分（改代码时自己补测）：请求转换与配对修复、槽位换算、路由解析、附件落地、状态码映射表、
 认证。

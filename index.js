@@ -22,11 +22,19 @@ export const inject = ['llm', 'attachments'];
 const DEFAULTS = {
   host: '127.0.0.1',
   port: 8392,
-  // 认证默认**开启**。空串不再表示「不鉴权」，而是「用自动生成的密钥」——
-  // 见 resolveApiKey。空串放行意味着本机任何进程都能白用你已配好的模型额度，
-  // 这是市场审核明确要求整改的一条。
+  // 认证默认**关闭**，保持向后兼容：空串就是「不校验 token」。
+  //
+  // 之所以不默认开启：现成的客户端（Codex、SDK、脚本）都是零配置直连的，
+  // 一旦默认要求 token，它们会在升级后立刻 401，而用户不一定知道去哪找密钥。
+  // 默认开启的安全收益有限——网关本来就只绑回环，外加下面 Host/Origin 两道
+  // 校验，已经挡住了真正危险的场景（浏览器里的跨站页面、DNS rebinding）。
+  //
+  // 需要更强隔离时：把 requireAuth 设为 true，密钥会自动生成到 apiKeyFile
+  // （600 权限），或者直接把 apiKey 填成想要的值。
   apiKey: '',
-  // 自动生成的密钥落盘位置。首次启动写入，之后复用。
+  // 为 true 时强制校验 bearer token；apiKey 为空则自动生成并落盘。
+  requireAuth: false,
+  // 自动生成的密钥落盘位置。requireAuth 打开时才使用。
   apiKeyFile: '',
   // 允许的 Host 头。默认只接受回环地址的几种写法，挡掉 DNS rebinding。
   allowedHosts: [],
@@ -137,6 +145,7 @@ function normalizeConfig(raw) {
     if (typeof raw.host === 'string' && raw.host !== '') config.host = raw.host;
     if (Number.isInteger(raw.port) && raw.port > 0 && raw.port < 65536) config.port = raw.port;
     if (typeof raw.apiKey === 'string') config.apiKey = raw.apiKey;
+    if (typeof raw.requireAuth === 'boolean') config.requireAuth = raw.requireAuth;
     if (typeof raw.apiKeyFile === 'string') config.apiKeyFile = raw.apiKeyFile;
     if (Array.isArray(raw.allowedHosts)) {
       config.allowedHosts = raw.allowedHosts.filter((h) => typeof h === 'string' && h !== '');
@@ -177,6 +186,8 @@ function defaultAllowedHosts(host, port) {
  */
 function resolveApiKey(config) {
   if (config.apiKey !== '') return { key: config.apiKey, filePath: undefined, generated: false };
+  // 既没填 apiKey 也没要求认证：不校验。调用方据此跳过 token 比对。
+  if (config.requireAuth !== true) return { key: '', filePath: undefined, generated: false };
   const filePath = config.apiKeyFile !== ''
     ? config.apiKeyFile
     : join(homedir(), '.dsh', 'dsh-llm-gateway.key');
@@ -1686,7 +1697,12 @@ export function apply(ctx, rawConfig) {
   if (apiKeyGenerated) {
     log(`已生成新的 API 密钥并写入 ${apiKeyFile ?? '(仅本次进程)'}；客户端请用 Authorization: Bearer <该文件内容>`);
   }
-  log(`认证已启用；允许的 Host：${allowedHosts.join(', ')}`);
+  if (apiKey === '') {
+    log(`认证未启用（只绑回环 + Host/Origin 校验）；需要时设 requireAuth: true 或填 apiKey`);
+  } else {
+    log('认证已启用');
+  }
+  log(`允许的 Host：${allowedHosts.join(', ')}`);
   if (allowedOrigins.length > 0) log(`允许的 Origin：${allowedOrigins.join(', ')}`);
 
   let cache = [];
@@ -1861,6 +1877,8 @@ export function apply(ctx, rawConfig) {
    * 远程可达的端点上那是可测量的时间侧信道。
    */
   function authorized(request) {
+    // apiKey 为空 = 未启用认证（requireAuth 关闭且没填 key）。
+    if (apiKey === '') return true;
     const header = request.headers.get('authorization') ?? '';
     const prefix = 'Bearer ';
     if (!header.startsWith(prefix)) return false;

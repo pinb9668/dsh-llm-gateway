@@ -26,11 +26,22 @@ the whole history every turn, and image-heavy conversations get large quickly.
 
 ## Authentication and origin checks
 
-Authentication is on by default. Leaving `apiKey` empty does **not** mean "no
-auth": on first start the gateway generates a random key and writes it to
-`apiKeyFile` (default `~/.dsh/dsh-llm-gateway.key`, mode `600`), logging the path.
-Clients send `Authorization: Bearer <that key>`; the comparison uses
-`timingSafeEqual`, not an early-returning string compare.
+Authentication is **off by default**, deliberately: existing clients (Codex,
+SDKs, scripts) connect with no credentials, and upgrading a gateway should not
+break them. The dangerous cases are covered by two checks that are on by default
+instead — Host and Origin, below.
+
+Turning it on takes one setting:
+
+```yaml
+config:
+  requireAuth: true
+```
+
+An empty `apiKey` then generates a random key into `apiKeyFile` (default
+`~/.dsh/dsh-llm-gateway.key`, mode `600`) and logs the path; clients send
+`Authorization: Bearer <that key>`. Setting `apiKey` directly pins your own value.
+The comparison uses `timingSafeEqual`, not an early-returning string compare.
 
 Two more checks run before routing:
 
@@ -227,10 +238,11 @@ and `retry-after: 0`; a missing `content-length` (chunked upload) is still count
 occurrences are omitted first while the newest are kept; a byte overflow also triggers
 omission; nothing is touched below the budget; and the result really fits.
 
-`node tests/auth.mjs` runs ten cases for authentication and origin checks: missing
-or wrong token returns 401; a non-allowlisted Host returns 421; an origin outside
-`allowedOrigins` returns 403; clients without an Origin header still work; leaving
-`apiKey` empty generates a key file with mode 600; and an explicit key wins.
+`node tests/auth.mjs` runs eleven cases for authentication and origin checks: the
+default requires no token; with `requireAuth` a missing or wrong token returns 401;
+a non-allowlisted Host returns 421; an origin outside `allowedOrigins` returns 403;
+clients without an Origin header still work; `requireAuth` generates a key file with
+mode 600; and an explicit key wins.
 
 Conversion, pairing repair, slots, routing, attachments and the status map are not
 covered.
