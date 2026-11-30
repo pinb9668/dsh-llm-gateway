@@ -1,7 +1,10 @@
 {
   "meta": {
     "title": "DSH LLM gateway",
-    "description": "Exposes every model registered in DSH through a local OpenAI-compatible gateway (Chat Completions and Responses) for Codex and other clients.",
+    "description": "Exposes every model registered in DSH through a local OpenAI-compatible gateway (Chat Completions and Responses) for Codex and other clients, and pushes a task summary, elapsed time and token usage to a Feishu, DingTalk or WeCom group bot when a task ends — or flashes the DSH window instead.",
     "detail": "docs/DETAIL.md"
+  },
+  "llmGateway": {
+    "nav": "Gateway & notifications"
   }
 }

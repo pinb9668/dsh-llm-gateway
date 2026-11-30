@@ -17,6 +17,8 @@ token accounting and provider adapters stay inside DSH.
   `reasoning_supported_efforts` and `reasoning_default_effort`.
 - `POST /v1/chat/completions` — Chat Completions (streaming and non-streaming).
 - `POST /v1/responses` — Responses API (streaming and non-streaming), used by Codex.
+- `GET`/`POST /api/llm-gateway/*` — settings API served by the host's own web server,
+  for the settings page (see Task notifications).
 
 By default the server listens on `127.0.0.1:8392`. Configuration lives in the
 bundle patch (`host`, `port`, `apiKey`, `maxBodyBytes`); the gateway does not define
@@ -215,6 +217,92 @@ Keep those three top-level keys above every `[table]`, and regenerate the catalo
 after the upstream model set or effort levels change. The script picks the
 highest level it knows as the default and ignores `reasoning_default_effort`.
 
+## Task notifications
+
+When a task finishes, the gateway can push a summary, elapsed time and token usage
+to a Feishu, DingTalk or WeCom group bot, or flash the DSH window instead. The
+settings page is **Settings → Gateway & notifications** (next to "Task completion
+notifier"; both are notification settings).
+
+There are two independent trigger sources, sharing one channel configuration:
+
+| Source | Fires when | Notes |
+|---|---|---|
+| Gateway request | An external client (Codex, the ChatGPT desktop app, an SDK, a script) finishes a task through this gateway | Aggregated by a settle window: only after 12 quiet seconds is the whole task reported as one message |
+| DSH session turn | A local agent turn reaches `turn/end` | Overlaps `@morgan9668/dsh-task-notify`; see below |
+
+> **Relation to `dsh-task-notify`.** That plugin also listens to `turn/end`. With
+> both enabled, every DSH session turn sends **one message from each plugin and
+> flashes twice**. This is deliberate, not a defect: turn off one of the two
+> sources to keep a single notifier (the gateway's "DSH session turn" checkbox,
+> or task-notify's enable switch). Only this plugin can report gateway requests.
+>
+> While the session source is on, the settings page shows an explicit warning
+> about this. It looks enough like a bug that hiding it in 12px grey text would
+> be dishonest; the warning disappears when the checkbox is cleared.
+
+Which outcomes are reported can be chosen (completed / error / blocked /
+max-tokens / aborted). The first three are the default, inherited from
+task-notify: interrupted or truncated tasks send nothing unless enabled. At
+least one must stay selected, which the settings page enforces.
+
+### Settle window
+
+Codex sends one request per tool call, so a 40-step task is 40 requests. To avoid
+forty group messages the gateway folds every request inside the window into one
+notification: elapsed time spans first to last, token usage is summed, the body
+and outcome come from the last request (the last step is the conclusion), and the
+request count is reported. Setting it to `0` reports every request instead.
+
+### Channels
+
+| Channel | Credential | Where to get it |
+|---|---|---|
+| Feishu | Group-bot webhook, optional signature secret | Group → Settings → Bots → Add → Custom bot |
+| DingTalk | Group-bot webhook, secret when signing is on | Group assistant → Add bot → Custom |
+| WeCom | Group-bot webhook | Group settings → Group bots → Add |
+| WeChat | ServerChan SendKey or WxPusher appToken | WeChat has no direct personal-bot push; a relay service is required |
+
+Sending is fire-and-forget: a failure is only logged and never changes or blocks
+the model response. "Send test" verifies the webhooks; with no enabled channel it
+reports "no enabled channel" rather than pretending to succeed.
+
+### In-app flashes
+
+With this on, the whole window flashes when a gateway request or session turn
+ends — no webhook needed. Four settings: enable, count (1–60), duration (1–80 s),
+and colour. Count and duration are independent; the total duration is split
+evenly, so 18 flashes in 6 seconds is one 333 ms light/dark cycle.
+
+The Host broadcasts a `flash` event over `GET /api/llm-gateway/events` (SSE); the
+Client half subscribes when the plugin mounts (so it flashes even with the
+settings page closed) and renders a `pointer-events: none` overlay in
+`shell.overlay`. It never touches theme variables or `document.body`, and with
+`prefers-reduced-motion: reduce` the animation is replaced by a static veil.
+
+### Where the settings live
+
+The settings page writes to `~/.dsh/dsh-llm-gateway.notify.json` (mode 600), not
+to the plugin's `config`. Changing `config` reconciles the plugin, which for this
+plugin means `server.close()` and a fresh listen — that would cut off external
+clients mid-task, so it is not acceptable for a checkbox. When the file exists it
+takes precedence over the `notify:` block in the patch; delete it to manage
+everything from YAML.
+
+### Settings API
+
+The settings page uses the host process's `webServer` (same origin as the page),
+not the gateway port, so configuration cannot be changed by anything that can
+reach `127.0.0.1:8392`.
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/llm-gateway/settings` | Current config plus read-only gateway state |
+| POST | `/api/llm-gateway/settings` | `{ path: ['channels','feishu','webhook'], value: '...' }` |
+| POST | `/api/llm-gateway/test` | Send a test notification |
+| POST | `/api/llm-gateway/flash` | Preview a flash, optionally with unsaved overrides |
+| GET | `/api/llm-gateway/events` | Flash event stream (SSE) |
+
 ## Logs
 
 Startup, catalog failures and request failures are appended to
@@ -244,5 +332,25 @@ a non-allowlisted Host returns 421; an origin outside `allowedOrigins` returns 4
 clients without an Origin header still work; `requireAuth` generates a key file with
 mode 600; and an explicit key wins.
 
-Conversion, pairing repair, slots, routing, attachments and the status map are not
-covered.
+`node tests/notify.mjs` runs thirty-one cases over the notification pure functions
+and scheduler: colour and number clamping, outcome badges, per-turn usage sums,
+"not provided" instead of a fabricated zero, the stream tap forwarding every chunk
+unchanged, tool calls counted once per id, config-store file precedence with a
+corrupt-file fallback, and the gateway settle window.
+
+`node tests/client.mjs` renders both `client.js` slot components once through a
+minimal React stub: registration succeeds, the module id and `inject` are right,
+both the loading and loaded states render without throwing, and the loaded state
+really contains the warning bar, the three-state channel badge, the outcome
+checkboxes and the global-switch dimming. A throwing component blanks its whole
+slot entry, and there is no browser here to notice.
+
+`node tests/notify-api.mjs` starts the plugin and runs nine cases over the settings
+API and gateway triggering: GET/POST settings, the gateway staying on the same port
+after a save (so no reconcile restart), POST returning the saved value, a flash
+preview with unsaved overrides, an honest empty result from `POST /test` with no
+channel, SSE output unchanged by the tap, a dead webhook not turning a model
+request into a 500, and the gateway working without any `webServer`.
+
+Conversion, pairing repair, slots, routing, attachments, the status map and UI
+interaction details beyond the settings page are not covered.

@@ -14,6 +14,13 @@ import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
+import { createNoticeHub } from './src/notify/hub.js';
+import { createNotifier } from './src/notify/index.js';
+import { normalizeNotify, normalizeInApp } from './src/notify/config.js';
+import { reasonKindOf } from './src/notify/render.js';
+import { createConfigStore } from './src/notify/store.js';
+import { createStreamCollector, summarizeCollected, tapStream } from './src/notify/stream-tap.js';
+
 export const name = 'dsh-llm-gateway';
 // `attachments` 用于把工具返回的内联图片落成真实附件，让模型能看到图；
 // 没有该服务时退化为占位文本（见 imagePlaceholder）。
@@ -583,6 +590,87 @@ function usageToOpenAI(usage) {
 
 function uuid() {
   return randomUUID();
+}
+
+/* ------------------------------------------------------------------ *
+ * 会话事件的只读小工具
+ * ------------------------------------------------------------------ */
+
+/**
+ * 从事件里取它自己的时间戳。
+ *
+ * DSH 提交的每条会话事件都带 `time`（毫秒）。这个值有两条硬性好处：
+ *   · 不受插件重启影响 —— 每次 reconcile 都会重新 apply，内存里记的
+ *     「回合开始时刻」随之清零；
+ *   · 与日志里其它事件同一个时钟，算出来的差值和 DSH 自己显示的一致。
+ */
+function eventTime(event, fallback) {
+  const time = event?.time;
+  return typeof time === 'number' && Number.isFinite(time) && time > 0 ? time : fallback;
+}
+
+/**
+ * 从会话事件日志里算某一回合的耗时。
+ *
+ * 取**同一 turn 号**的 turn/start 与 turn/end 两条事件的时间差。这是跨插件
+ * 重启唯一可靠的算法：内存里的 Map 一重新 apply 就空了，而日志还在。
+ * 找不到配对、时间戳缺失、或差值为负时返回 undefined——交给调用方决定怎么
+ * 降级，而不是在这里编一个数字出来。
+ */
+function turnDurationFromEvents(events, turn) {
+  if (!Array.isArray(events) || events.length === 0) return undefined;
+  if (!Number.isInteger(turn) || turn < 0) return undefined;
+
+  let startTime;
+  let endTime;
+  // 反向扫：同一个 turn 号在日志里只应出现一次起止，从新往旧找最快命中。
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const event = events[i];
+    if (event?.data?.turn !== turn) continue;
+    if (event.type === 'turn/end' && endTime === undefined) {
+      const time = event?.time;
+      if (typeof time === 'number' && Number.isFinite(time)) endTime = time;
+    } else if (event.type === 'turn/start' && startTime === undefined) {
+      const time = event?.time;
+      if (typeof time === 'number' && Number.isFinite(time)) startTime = time;
+    }
+    if (startTime !== undefined && endTime !== undefined) break;
+  }
+
+  if (startTime === undefined || endTime === undefined) return undefined;
+  const duration = endTime - startTime;
+  return duration >= 0 ? duration : undefined;
+}
+
+/**
+ * 读会话的完整事件日志（旧 → 新）。
+ *
+ * 真正的读法是 `snapshotEvents(fromSeq?, toSeqExclusive?)`；更早的 harness
+ * 只有 `events` getter，两条都要试，否则在新版上会静默拿到 undefined。
+ * 任何读取失败都退化成空数组：内容降级可以接受，把异常抛给 harness 不行。
+ */
+function sessionEvents(session) {
+  try {
+    if (typeof session?.snapshotEvents === 'function') {
+      const snapshot = session.snapshotEvents();
+      if (Array.isArray(snapshot)) return snapshot;
+    }
+    if (Array.isArray(session?.events)) return session.events;
+  } catch {
+    /* 落到空日志 */
+  }
+  return [];
+}
+
+/** 会话当前用的模型，形如 `provider/model`；读不到就留空。 */
+function modelLabelOf(session) {
+  try {
+    const selection = session?.requestHeader?.()?.config;
+    if (selection?.provider && selection?.model) return `${selection.provider}/${selection.model}`;
+  } catch {
+    /* 调用方折叠失败就退回空串 */
+  }
+  return '';
 }
 
 /* ------------------------------------------------------------------ *
@@ -1705,6 +1793,49 @@ export function apply(ctx, rawConfig) {
   log(`允许的 Host：${allowedHosts.join(', ')}`);
   if (allowedOrigins.length > 0) log(`允许的 Origin：${allowedOrigins.join(', ')}`);
 
+  /* ---------------------------------------------------------------- *
+   * 任务完成通知
+   *
+   * 两块触发源共享同一套渠道、排版与闪动：
+   *   · 网关请求 —— 本文件里的 handle() 每打完一个请求记一笔（外部客户端）；
+   *   · DSH 会话 —— 下面的 session/event 监听（本机 agent 的回合）。
+   *
+   * 配置存自己的文件（见 src/notify/store.js）：写 config 会触发 reconcile，
+   * 也就是 server.close() 重启，正在跑的客户端请求会被掐断。设置页改一个
+   * 勾选框就断掉 Codex 的任务，那不可接受。
+   * ---------------------------------------------------------------- */
+  const notifyHub = createNoticeHub({ log });
+  ctx.effect?.(() => () => notifyHub.dispose(), 'dsh-llm-gateway: notify hub');
+
+  const notifyStore = createConfigStore({
+    // 与密钥文件同一个目录，都是 ~/.dsh 下的本机文件。
+    filePath: join(homedir(), '.dsh', 'dsh-llm-gateway.notify.json'),
+    // patch 里的兜底配置在 `notify:` 下面。**不**回落到整个 rawConfig：
+    // 那样一来网关自己的 host/port/apiKey 会被当成通知字段，而 `enabled`
+    // 这类字段在同名不同义时更难查。
+    readPatchConfig: () => rawConfig?.notify ?? {},
+    log,
+  });
+  const notifier = createNotifier({
+    readConfig: () => notifyStore.read(),
+    log,
+    hub: notifyHub,
+  });
+
+  {
+    const notifyConfig = notifier.currentConfig();
+    if (!notifyConfig.enabled) {
+      log('通知：已禁用（notify.enabled: false）');
+    } else {
+      const ready = notifier.readyChannels();
+      log(ready.length === 0
+        ? '通知：已启用但没有任何可用渠道；在网关设置页填 Webhook 后即可发送'
+        : `通知：已启用，可用渠道 ${ready.join('、')}`);
+      log(`通知触发源：网关请求 ${notifyConfig.sources.gateway ? '开' : '关'}、`
+        + `DSH 会话 ${notifyConfig.sources.session ? '开' : '关'}`);
+    }
+  }
+
   let cache = [];
   let cacheAt = 0;
   let inflight = null;
@@ -1912,6 +2043,88 @@ export function apply(ctx, rawConfig) {
     return allowedOrigins.includes(origin.toLowerCase());
   }
 
+  /* ---------------------------------------------------------------- *
+   * 网关请求 → 通知
+   * ---------------------------------------------------------------- */
+
+  /**
+   * 从 User-Agent 里认出「谁在调我」。
+   *
+   * 只取第一段（`codex_cli_rs/0.31.0` → `codex_cli_rs`），完整 UA 太长，
+   * 塞进群消息的标题里会把真正有用的模型名挤掉。认不出就留空，
+   * 通知里那一截自然消失，不写「未知客户端」这种废话。
+   */
+  function clientLabelOf(request) {
+    const raw = request.headers.get('user-agent') ?? '';
+    if (raw.trim() === '') return '';
+    const first = raw.split(/[\s/]+/)[0] ?? '';
+    return first.slice(0, 40);
+  }
+
+  /** 一次请求在通知里需要的固定信息。 */
+  /**
+   * 一次请求在通知里需要的固定信息。
+   *
+   * `startedAt` 必须在这里取，而不是在 `noteGateway` 里：那个函数在请求
+   * **收尾**时调用，单请求任务的首尾时刻会相同，算出来的耗时恒为 0。
+   * 这是个真实踩过的坑——通知里写过「耗时 0 毫秒」。
+   */
+  function noteContext(request, route, protocol, startedAt = Date.now()) {
+    return {
+      clientLabel: clientLabelOf(request),
+      modelLabel: typeof route?.publicId === 'string' ? route.publicId : '',
+      protocol,
+      startedAt,
+    };
+  }
+
+  /**
+   * 把一次请求的结局交给通知调度器。
+   *
+   * 数据源两种形状，字段名不同，在这里抹平而不是让两条路径各写一份调用：
+   *   · 流式路径 —— `createStreamCollector()`：`toolCalls` 是数字，
+   *     `usage` 是 DSH 形状，要经 `summarizeCollected` 换算；
+   *   · 非流式路径 —— `collectStream()`：`toolCalls` 是数组，
+   *     `usage` 已经是 OpenAI 形状。
+   *
+   * 判据是 `toolCalls` 是不是数组——这比「有没有 usage」可靠：非流式路径在
+   * 上游不给 usage 时 `usage` 是 undefined，用 usage 判断会把它错认成流式。
+   *
+   * 绝不抛错：通知坏了不该让一个已经成功的请求变成 500。
+   */
+  function noteGateway(collected, base, extra = {}) {
+    try {
+      const fromCollectStream = Array.isArray(collected?.toolCalls);
+      notifier.recordGatewayRequest({
+        ...base,
+        reasonKind: reasonKindOf(collected?.finish),
+        failureMessage: extra.failureMessage ?? '',
+        usage: fromCollectStream
+          ? usageFromWireValue(collected?.usage)
+          : summarizeCollected(collected, usageToOpenAI).usage,
+        reply: typeof collected?.text === 'string' ? collected.text : '',
+        toolCallCount: fromCollectStream ? collected.toolCalls.length : (collected?.toolCalls ?? 0),
+      });
+    } catch (error) {
+      log(`记录网关通知失败：${error?.message ?? error}`);
+    }
+  }
+
+  /** 把 OpenAI 形状的 usage（非流式路径的产物）收成渲染层形状。 */
+  function usageFromWireValue(usage) {
+    if (usage === undefined || usage === null) return undefined;
+    return {
+      available: true,
+      inputTokens: usage.prompt_tokens ?? 0,
+      outputTokens: usage.completion_tokens ?? 0,
+      totalTokens: usage.total_tokens ?? (usage.prompt_tokens ?? 0) + (usage.completion_tokens ?? 0),
+      cachedReadTokens: usage.prompt_tokens_details?.cached_tokens
+        ?? usage.prompt_cache_hit_tokens
+        ?? 0,
+      missing: [],
+    };
+  }
+
   async function handle(request) {
     // `request` is a Web Request (absolute url) built in createServer below.
     const url = new URL(request.url);
@@ -1963,6 +2176,9 @@ export function apply(ctx, rawConfig) {
     }
 
     if (request.method === 'POST' && path === '/v1/chat/completions') {
+      // 耗时从这个请求进网关那一刻算起，不是从「结果出来」算起：
+      // 后者让单请求任务的耗时恒为 0（见 noteContext 的说明）。
+      const startedAt = Date.now();
       const body = await readJson(request, config.maxBodyBytes);
       let messages = chatMessagesToDsh(body.messages, { provider: 'gateway', model: body.model });
       messages = await materializeImages(messages, {
@@ -1973,9 +2189,13 @@ export function apply(ctx, rawConfig) {
       });
       if (messages.length === 0) throw new HttpError(400, 'messages must not be empty');
       const { route, options } = await buildOptions(body, messages, requestedEffortOf(body));
+      const noteBase = noteContext(request, route, 'Chat Completions', startedAt);
 
       if (body.stream === true) {
         const encoder = new TextEncoder();
+        // 旁路采集：把 chunk 原样转给 handleChatStream，同时记下正文与用量。
+        // tapStream 不改变任何 chunk，网关对客户端的行为与没开通知时完全一致。
+        const collector = createStreamCollector();
         const stream = new ReadableStream({
           start(controller) {
             const sink = {
@@ -1984,16 +2204,22 @@ export function apply(ctx, rawConfig) {
               },
             };
             (async () => {
+              // 一个请求只记一次通知：catch 里记了失败原因，finally 就不要
+              // 再用默认值覆盖一遍（那会把「上游报错」写成「任务完成」）。
+              let noted = false;
               try {
-                await handleChatStream(body.model, ctx.llm.stream(options), sink);
+                await handleChatStream(body.model, tapStream(ctx.llm.stream(options), collector), sink);
               } catch (error) {
                 const failure = failureOf(error?.reason) ?? { message: String(error) };
                 sink.write(sseChunk({
                   error: { message: failure.message ?? String(error), type: 'api_error' },
                 }));
                 sink.write('data: [DONE]\n\n');
+                noteGateway(collector, noteBase, { failureMessage: failure.message ?? String(error) });
+                noted = true;
               } finally {
                 try { controller.close(); } catch { /* already closed */ }
+                if (!noted) noteGateway(collector, noteBase);
               }
             })();
           },
@@ -2011,16 +2237,20 @@ export function apply(ctx, rawConfig) {
         && collected.reasoning.trim() !== ''
         && collected.finish?.reason?.kind !== 'max-tokens';
       if (reasoningOnly) {
+        noteGateway(collected, noteBase, { failureMessage: 'upstream returned reasoning without output text' });
         throw new HttpError(502, 'upstream returned reasoning without output text; retry', 'empty_reasoning_only');
       }
       if (failure !== undefined && collected.text === '' && collected.toolCalls.length === 0) {
         const classified = classifiedError(failure);
+        noteGateway(collected, noteBase, { failureMessage: failure.message ?? 'upstream failed' });
         throw new HttpError(classified.status, classified.body.message, classified.body.type, classified.headers);
       }
+      noteGateway(collected, noteBase);
       return json(chatCompletionNonStream(body.model, collected));
     }
 
     if (request.method === 'POST' && path === '/v1/responses') {
+      const startedAt = Date.now();
       const body = await readJson(request, config.maxBodyBytes);
       let messages = responsesToDsh(body, { provider: 'gateway', model: body.model });
       messages = await materializeImages(messages, {
@@ -2036,9 +2266,11 @@ export function apply(ctx, rawConfig) {
         max_tokens: body.max_output_tokens,
       };
       const { route, options } = await buildOptions(bodyForOptions, messages, requestedEffortOf(body));
+      const noteBase = noteContext(request, route, 'Responses', startedAt);
 
       if (body.stream === true) {
         const encoder = new TextEncoder();
+        const collector = createStreamCollector();
         const stream = new ReadableStream({
           start(controller) {
             const sink = {
@@ -2047,8 +2279,9 @@ export function apply(ctx, rawConfig) {
               },
             };
             (async () => {
+              let noted = false;
               try {
-                await handleResponsesStream(body.model, ctx.llm.stream(options), sink);
+                await handleResponsesStream(body.model, tapStream(ctx.llm.stream(options), collector), sink);
               } catch (error) {
                 sink.write(sseEvent('response.failed', {
                   response: {
@@ -2059,8 +2292,11 @@ export function apply(ctx, rawConfig) {
                     error: { message: String(error), code: 'upstream_error' },
                   },
                 }));
+                noteGateway(collector, noteBase, { failureMessage: String(error) });
+                noted = true;
               } finally {
                 try { controller.close(); } catch { /* already closed */ }
+                if (!noted) noteGateway(collector, noteBase);
               }
             })();
           },
@@ -2078,17 +2314,206 @@ export function apply(ctx, rawConfig) {
         && collected.reasoning.trim() !== ''
         && collected.finish?.reason?.kind !== 'max-tokens';
       if (reasoningOnly) {
+        noteGateway(collected, noteBase, { failureMessage: 'upstream returned reasoning without output text' });
         throw new HttpError(502, 'upstream returned reasoning without output text; retry', 'empty_reasoning_only');
       }
       if (failure !== undefined && collected.text === '' && collected.toolCalls.length === 0) {
         const classified = classifiedError(failure);
+        noteGateway(collected, noteBase, { failureMessage: failure.message ?? 'upstream failed' });
         throw new HttpError(classified.status, classified.body.message, classified.body.type, classified.headers);
       }
+      noteGateway(collected, noteBase);
       return json(responsesNonStream(body.model, collected));
     }
 
     throw new HttpError(404, `no route for ${request.method} ${path}`, 'not_found_error');
   }
+
+  /* ---------------------------------------------------------------- *
+   * 设置页的同源 API
+   *
+   * 走 DSH 自己的 webServer，而不是网关监听的 8392：设置页是浏览器里的页面，
+   * 它和宿主同源；把配置接口挂到 8392 上等于让任何能访问网关的客户端改配置。
+   *
+   * 用 ctx.inject 而不是 apply 时 `ctx.get('webServer')` 一次：真实 web 组合里
+   * 插件先加载、浏览器半身后发布该服务，一次性取会拿到 undefined，路由永远
+   * 注册不上，设置页就变成一个永远转圈的壳。
+   *
+   * 四条路由都用**精确路径**，不用前缀：web server 按最长前缀匹配，一个吃掉
+   * `/api/llm-gateway` 的前缀会顺手接管它下面所有未来的路径，排查成本远高于
+   * 多写三行。
+   * ---------------------------------------------------------------- */
+  const API_PREFIX = '/api/llm-gateway';
+
+  const readBody = async (request) => {
+    const chunks = [];
+    if (typeof request?.[Symbol.asyncIterator] === 'function') {
+      for await (const chunk of request) chunks.push(chunk);
+    }
+    const text = Buffer.concat(chunks).toString('utf8');
+    if (text.trim() === '') return {};
+    return JSON.parse(text);
+  };
+
+  const sendJson = (response, status, payload) => {
+    response.writeHead(status, {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store',
+    });
+    response.end(JSON.stringify(payload));
+  };
+
+  /** 网关自身的只读状态：设置页顶部那一行用它，用户据此确认网关在工作。 */
+  const gatewayStatus = () => ({
+    host: config.host,
+    port: config.port,
+    listening: server.listening,
+    models: cache.length,
+    // 认证开着时不说密钥内容，只说「开了」——设置页在浏览器里，
+    // 把密钥回显出去等于把它写进 DOM 和截图。
+    auth: apiKey !== '',
+  });
+
+  ctx.inject?.(['webServer'], (scoped) => {
+    const web = scoped.webServer;
+    if (web === undefined || typeof web.register !== 'function') return;
+
+    const register = (path, handler) => {
+      try {
+        scoped.effect(
+          () => web.register({
+            kind: 'exact',
+            path,
+            handler: (request, response) => {
+              void (async () => {
+                try {
+                  await handler(request, response);
+                } catch (error) {
+                  sendJson(response, 500, { error: error instanceof Error ? error.message : String(error) });
+                }
+              })();
+            },
+          }),
+          `dsh-llm-gateway: ${path}`,
+        );
+      } catch (error) {
+        log(`路由 ${path} 注册失败：${error instanceof Error ? error.message : String(error)}`);
+      }
+    };
+
+    /**
+     * 配置读写，一条路由。
+     *
+     * **必须是一条。** 曾经拆成两条同路径的 register：web server 按
+     * (kind, path) 去重，先注册的 GET 处理器把 POST 也吞了，客户端勾选框拿回
+     * 「当前配置」而不是「已保存」，JSON 立刻弹回，而 HTTP 状态还是 200。
+     */
+    register(`${API_PREFIX}/settings`, async (request, response) => {
+      if (request.method === 'POST') {
+        const body = await readBody(request);
+        const { config: next, saved, detail } = notifyStore.setPath(body.path, body.value);
+        log(`通知设置已更新：${Array.isArray(body.path) ? body.path.join('.') : '?'}`
+          + `${saved ? '' : `（仅内存，写盘失败：${detail}）`}`);
+        sendJson(response, saved ? 200 : 500, {
+          ok: saved,
+          saved,
+          ...(saved ? {} : { error: detail ?? '配置写入失败' }),
+          settings: normalizeNotify(next),
+          status: gatewayStatus(),
+        });
+        return;
+      }
+      if (request.method !== 'GET' && request.method !== 'HEAD') {
+        sendJson(response, 405, { error: '只接受 GET / POST' });
+        return;
+      }
+      sendJson(response, 200, {
+        ok: true,
+        settings: notifier.currentConfig(),
+        status: gatewayStatus(),
+        viewers: notifier.viewers,
+      });
+    });
+
+    /**
+     * 闪动事件流（SSE）。
+     *
+     * 不走 register 包装：那个包装吞返回值，而这里要的是接管响应并一直开着。
+     * 也不包 try/catch 上报——流已经写出去了，再补一个 500 只会在客户端留下
+     * 半截帧。
+     */
+    try {
+      scoped.effect(
+        () => web.register({
+          kind: 'exact',
+          path: `${API_PREFIX}/events`,
+          handler: (request, response) => {
+            if (request.method === 'OPTIONS') {
+              response.writeHead(204, { allow: 'GET, HEAD, OPTIONS', 'cache-control': 'no-store' });
+              response.end();
+              return;
+            }
+            if (request.method !== 'GET' && request.method !== 'HEAD') {
+              sendJson(response, 405, { error: '只接受 GET' });
+              return;
+            }
+            notifyHub.attach(request, response, {
+              settings: notifier.currentConfig().inApp,
+              viewers: notifyHub.size + 1,
+            });
+          },
+        }),
+        'dsh-llm-gateway: notify events',
+      );
+    } catch (error) {
+      log(`通知流路由注册失败：${error instanceof Error ? error.message : String(error)}`);
+    }
+
+    /** 发送测试通知：验证 Webhook 通不通。 */
+    register(`${API_PREFIX}/test`, async (request, response) => {
+      if (request.method === 'OPTIONS') {
+        response.writeHead(204, { allow: 'POST, OPTIONS', 'cache-control': 'no-store' });
+        response.end();
+        return;
+      }
+      if (request.method !== 'POST') {
+        sendJson(response, 405, { error: '只接受 POST' });
+        return;
+      }
+      let results = [];
+      try {
+        results = await notifier.sendTest();
+      } catch (error) {
+        results = [{ ok: false, channel: 'host', detail: error instanceof Error ? error.message : String(error) }];
+      }
+      sendJson(response, 200, { ok: results.length > 0 && results.every((entry) => entry.ok), results });
+    });
+
+    /**
+     * 闪一下给用户看：设置页验证「次数 / 时长 / 颜色」。
+     *
+     * 它和真实触发走同一个 emitFlash，所以预览看到的就是真效果；但它**不看**
+     * inApp.enabled——用户正站在设置页点「预览」，取消勾选后还想看一眼再决定，
+     * 拦下来只会让人以为按钮坏了。送达 0 个页面时如实回报 0。
+     */
+    register(`${API_PREFIX}/flash`, async (request, response) => {
+      if (request.method === 'OPTIONS') {
+        response.writeHead(204, { allow: 'POST, OPTIONS', 'cache-control': 'no-store' });
+        response.end();
+        return;
+      }
+      if (request.method !== 'POST') {
+        sendJson(response, 405, { error: '只接受 POST' });
+        return;
+      }
+      const body = await readBody(request);
+      const preview = normalizeInApp({ ...notifier.currentConfig().inApp, ...(body?.inApp ?? {}), enabled: true });
+      const delivered = notifier.emitFlash({ inApp: preview });
+      sendJson(response, 200, { ok: delivered > 0, viewers: delivered, settings: preview });
+    });
+
+    log(`设置 API 已挂载：${API_PREFIX}`);
+  });
 
   const server = http.createServer(async (request, response) => {
     let result;
@@ -2163,6 +2588,95 @@ export function apply(ctx, rawConfig) {
     server.listen(config.port, config.host, () => {
       log(`listening on http://${config.host}:${config.port}`);
     });
-    return () => server.close();
+    // 关服之前先把还没到期的聚合槽发出去：用户可能刚收到一个任务的结果，
+    // 插件正好在这一刻被 reconcile（改配置、重载）。默默丢掉那条通知比
+    // 晚发几毫秒糟得多。
+    //
+    // 用 void 而不是 await：effect 的清理函数是同步契约，返回 Promise 会被
+    // 当成「清理未完成」而拖住下一次挂载。发送本身是 fire-and-forget。
+    return () => {
+      void notifier.flush().catch((error) => log(`通知冲刷失败：${error?.message ?? error}`));
+      notifier.dispose();
+      server.close();
+    };
   });
+
+  /* ---------------------------------------------------------------- *
+   * DSH 会话回合 → 通知
+   *
+   * 第二个触发源。它和网关请求那条完全独立：网关收到的是外部客户端的一次
+   * 请求，这里是本机 agent 的一个回合。两边共用一个渠道配置，所以设置页
+   * 里的「触发源」两个勾选框可以分别关掉。
+   *
+   * 事件本身由 DSH 提交（post-commit），插件只是读：任何计算都不改会话状态，
+   * 也不向会话里写东西。
+   * ---------------------------------------------------------------- */
+  if (typeof ctx.on === 'function') {
+    /** 每个会话的回合开始时刻与 turn 号，用于算耗时。 */
+    const turnStarts = new Map();
+    /** 已发送过的回合指纹，避免同一条重复推送。 */
+    const delivered = new Set();
+
+    ctx.effect(() => {
+      const off = ctx.on('session/event', (session, event) => {
+        try {
+          if (event?.type === 'turn/start') {
+            turnStarts.set(session?.id, {
+              // 记事件自带的 `time`（DSH 提交日志时打的时间戳），而不是
+              // Date.now()：后者只是「插件看到这条事件的那一刻」，插件在回合
+              // 中途被 reconcile 重启过，这个值就丢了。
+              at: eventTime(event, Date.now()),
+              turn: event?.data?.turn,
+            });
+            return;
+          }
+          if (event?.type !== 'turn/end') return;
+
+          const notifyConfig = notifier.currentConfig();
+          if (!notifyConfig.enabled || !notifyConfig.sources.session) return;
+
+          const depth = session?.header?.delegationDepth ?? 0;
+          if (!notifyConfig.notifySubagents && depth > 0) return;
+
+          const reasonKind = event?.data?.reason?.kind;
+          if (!notifyConfig.reasons.includes(reasonKind)) return;
+
+          const key = `${session?.id}\u0000${event?.data?.turn ?? ''}\u0000${reasonKind}`;
+          if (delivered.has(key)) return;
+          delivered.add(key);
+          // 上限保护：长会话不无限增长。
+          if (delivered.size > 512) {
+            const oldest = delivered.values().next().value;
+            delivered.delete(oldest);
+          }
+
+          const started = turnStarts.get(session?.id);
+          const turn = started?.turn ?? event?.data?.turn;
+          turnStarts.delete(session?.id);
+
+          // 事件日志是唯一可靠的耗时来源：内存里的 turnStarts 只在插件实例
+          // 活着时有效，而插件每次改配置都会被 reconcile 重启一次。
+          const events = sessionEvents(session);
+          const durationMs = turnDurationFromEvents(events, turn)
+            ?? (started?.at ? eventTime(event, Date.now()) - started.at : Number.NaN);
+
+          // fire-and-forget：通知失败不该让 agent 的收尾变慢或报错。
+          void notifier.notifySession({
+            session,
+            events,
+            reasonKind,
+            durationMs,
+            turn,
+            modelLabel: modelLabelOf(session),
+          }).catch((error) => log(`会话通知发送失败：${error?.message ?? error}`));
+        } catch (error) {
+          log(`会话通知处理失败：${error?.message ?? error}`);
+        }
+      });
+      return () => {
+        off?.();
+        turnStarts.clear();
+      };
+    }, 'dsh-llm-gateway: session notify');
+  }
 }

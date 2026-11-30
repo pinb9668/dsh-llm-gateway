@@ -23,6 +23,7 @@ Codex / ChatGPT 桌面端 / OpenAI SDK
 - [安装](#安装)
 - [配置](#配置)
 - [端点](#端点)
+- [任务完成通知](#任务完成通知)
 - [模型 id 与分组](#模型-id-与分组)
 - [推理档位：槽位映射](#推理档位槽位映射)
 - [快速验证](#快速验证)
@@ -60,6 +61,9 @@ DSH 里通常同时挂着好几家模型：官方 DeepSeek、腾讯 WorkBuddy、
 - **不该重试的明说不重试** —— 命中确定性失败时响应带 `x-should-retry: false`，
   免得客户端把同一份请求重打五轮换回同一句拒绝。
 - **缓存命中如实上报** —— `cached_tokens` 同时写进 OpenAI 与国内网关两种字段名，两边都不会显示成 0。
+- **任务完成通知** —— 外部客户端（Codex / SDK / 脚本）打完一个任务、或 DSH 自己的会话回合结束时，
+  把**概要 + 耗时 + token 消耗**推到飞书 / 钉钉 / 企业微信 / 微信群机器人，也可以只让 DSH 界面闪动。
+  一个任务连发几十个请求只发一条。细节见[任务完成通知](#任务完成通知)。
 
 ### 一次请求会经过哪些整形
 
@@ -78,7 +82,7 @@ DSH 里通常同时挂着好几家模型：官方 DeepSeek、腾讯 WorkBuddy、
 ### 从源码目录安装
 
 ```bash
-git clone https://gitee.com/pcbaby/dsh-llm-gateway.git
+git clone https://github.com/pinb9668/dsh-llm-gateway.git
 dsh plugin --profile desktop add ./dsh-llm-gateway
 ```
 
@@ -88,8 +92,16 @@ dsh plugin --profile desktop add ./dsh-llm-gateway
 
 ### 从插件市场安装
 
-插件市场（`https://dshopen.org/index.json`）收录后可以直接搜索
-**DSH LLM gateway** 安装，无需克隆仓库。
+已上架三个独立插件市场，装好任一市场后直接搜 **DSH LLM gateway / 大模型网关** 安装，
+无需克隆仓库：
+
+| 市场 | 索引地址 | 安装市场本体 |
+|---|---|---|
+| 开放插件市场 dshopen.org | `https://dshopen.org/index.json` | `dsh plugin --profile <profile> add dsh-open-market` |
+| dsh-market | `https://cdn.jsdelivr.net/npm/dsh-plugin-catalog/index.json` | `dsh plugin --profile <profile> add dshmarket` |
+| dsh.so | `https://cdn.dsh.so/market/index.json` | 在「发现 → 索引源」里添加该地址 |
+
+也可以在 **插件 → 发现 → 添加索引源** 里粘贴上面任一地址，再搜索安装。
 
 bundle 自带 `cordis.patch.yml`，安装时自动插入插件行，不需要手改 profile。
 装完 **重启 DSH**，网关才会开始监听。
@@ -162,7 +174,8 @@ config:
     - 'http://127.0.0.1:3000'
 ```
 
-其余说明：网关不落盘任何上游凭据；持久副作用只有日志（以及开启认证时的密钥文件）。
+其余说明：网关不落盘任何上游凭据；持久副作用只有日志、开启认证时的密钥文件，
+以及设置页里保存过的通知配置（`~/.dsh/dsh-llm-gateway.notify.json`）。
 
 ## 端点
 
@@ -217,6 +230,122 @@ config:
 
 `tools` 只接受两种形状：`{"type":"function","function":{...}}` 与裸 `{name, description, parameters}`。
 `strict`、`web_search`、`file_search`、`computer_use`、`custom` 等一并丢弃。
+
+## 任务完成通知
+
+网关跑完一个任务，把概要、耗时与 token 消耗推到你配的群机器人；也可以只让 DSH 界面闪一下。
+设置页在 **设置 → 网关与通知**（紧挨着「任务完成通知」，两个都是通知类设置）。
+
+### 两条触发源
+
+| 触发源 | 什么时候发 | 说明 |
+|---|---|---|
+| 网关请求结束 | 外部客户端（Codex / ChatGPT 桌面端 / SDK / 脚本）通过本网关打完任务 | 默认按**静默窗口**聚合：安静 12 秒才算任务结束，整段压成一条 |
+| DSH 会话回合结束 | 本机 agent 的一个回合 `turn/end` | 与 `@morgan9668/dsh-task-notify` 功能重叠，见下面 |
+
+两个勾选框互相独立，共用同一份渠道配置。
+
+> **与 `dsh-task-notify` 的关系。** 那个插件也在听 `turn/end`。两个都开时，
+> **DSH 会话的每个回合会各发一条群消息、各闪一次**——这是有意保留的行为，不是 bug：
+> 想只留一处，就关掉其中一个的触发源（网关设置页的「DSH 会话回合结束」，
+> 或者 task-notify 的「启用通知」）。网关请求那条链路只有本插件有。
+>
+> 设置页在「DSH 会话回合结束」勾选开着时会显式显示一条警示条说明这件事——
+> 因为它看起来非常像 bug，藏在 12px 灰字里没人会读到。关掉那个勾选，警示条消失。
+
+**通知哪些结局**也可以勾选（完成 / 失败 / 被阻塞 / 超长截断 / 被中止）。
+默认是前三个；被打断或超长截断的任务默认**不会**发通知，这是从 task-notify 继承的默认值。
+至少保留一项，否则永远不会通知（设置页会挡住并提示）。
+
+### 静默窗口
+
+Codex 跑一个任务会为每次工具调用发一个请求，一个 40 步的任务就是 40 次调用。
+逐个通知等于刷屏，所以网关把窗口内的请求压成一条：
+
+- **耗时**取首尾两个请求的时间差；
+- **token** 累加；
+- **正文与结局**取最后一条——最后一步才是结论；
+- **请求数**写在正文里，让你知道这背后是几次调用。
+
+设成 `0` 就是每个请求都发（调试时有用）。设置页里这一格叫「静默窗口」。
+
+### 渠道
+
+| 渠道 | 需要的凭据 | 备注 |
+|---|---|---|
+| 飞书 | 群机器人 Webhook，可选签名密钥 | 群里 → 设置 → 群机器人 → 添加 → 自定义机器人 |
+| 钉钉 | 群机器人 Webhook，加签时填密钥 | 智能群助手 → 添加机器人 → 自定义 |
+| 企业微信 | 群机器人 Webhook | 群设置 → 群机器人 → 添加 |
+| 微信 | Server酱 SendKey 或 WxPusher appToken | 微信不开放直接推个人号，只能经服务商通道 |
+
+发送是 **fire-and-forget**：任何失败只写日志，绝不阻塞或改写模型请求的结果。
+配好之后点「发送测试」验证；一个渠道都没配时，按钮会如实说「没有已启用的渠道」，
+而不是假装成功。
+
+### DSH 内部通知（界面闪动）
+
+勾上之后，网关请求结束或会话回合结束时整个程序背景闪一下——不需要任何 Webhook。
+四项配置：开关、次数（1–60）、时长（1–80 秒）、颜色。
+
+**次数与时长是两个独立的数字**，总时长均分给每一次：6 秒 18 次 = 每 333 毫秒一个
+明暗周期。设置页里的「闪一下试试」带当前编辑中的值预览，看到的效果就是真实效果。
+
+实现上：Host 在事件发生时往 `/api/llm-gateway/events`（SSE）广播一条 `flash` 事件，
+Client 半身把事件流接在插件挂载时（所以**不打开设置页也会闪**），在 `shell.overlay` 里渲染
+一层 `pointer-events: none` 的覆层。不改主题变量、不碰 `document.body`；系统开了
+「减少动态效果」时动画关闭，只留一层静态罩子。
+
+### 配置存在哪里
+
+设置页的写入落在 `~/.dsh/dsh-llm-gateway.notify.json`（`600`），**不是**插件的 `config`。
+
+原因很直接：改插件 `config` 会让它 reconcile —— 对这个插件来说就是 `server.close()`
+再重新 listen，正在跑的外部客户端请求会被掐断。在设置页里勾一个「启用通知」就把 Codex
+跑到一半的任务打掉，这是不能接受的。
+
+文件存在时它整份优先于 patch 里的 `notify:`；想全部用 YAML 管理，就删掉这个文件。
+建议先在设置页配好、再决定要不要把它搬进 YAML。
+
+### YAML 里的默认值
+
+```yaml
+config:
+  notify:
+    enabled: true
+    reasons: [completed, error, blocked]
+    notifySubagents: false
+    maxExcerptChars: 400
+    timeoutMs: 8000
+    sources:
+      gateway: true          # 外部客户端打完请求
+      session: true          # DSH 自己的会话回合
+    gateway:
+      settleSeconds: 12      # 安静这么久算任务结束；0 = 每个请求都发
+      showClient: true       # 通知标题里带客户端标识（UA 第一段）
+    inApp:
+      enabled: false
+      flashes: 18
+      durationSeconds: 6
+      color: '#22c55e'
+    channels:
+      feishu:   { enabled: false, webhook: '', secret: '' }
+      dingtalk: { enabled: false, webhook: '', secret: '' }
+      wecom:    { enabled: false, webhook: '' }
+      wechat:   { enabled: false, serverchanSendKey: '', wxpusherAppToken: '' }
+```
+
+### 设置页 API
+
+设置页走宿主进程的 `webServer`（和页面同源），不是网关监听的 8392——把配置接口挂到
+8392 上等于让任何能访问网关的客户端改配置。
+
+| 方法 | 路径 | 用途 |
+|---|---|---|
+| GET | `/api/llm-gateway/settings` | 当前配置 + 网关只读状态（监听地址、模型数、认证开关） |
+| POST | `/api/llm-gateway/settings` | `{ path: ['channels','feishu','webhook'], value: '...' }` |
+| POST | `/api/llm-gateway/test` | 发送一条测试通知 |
+| POST | `/api/llm-gateway/flash` | 预览闪动，可带未保存的覆盖值 |
+| GET | `/api/llm-gateway/events` | 闪动事件流（SSE） |
 
 ## 模型 id 与分组
 
@@ -386,11 +515,14 @@ wire_api = "responses"
 ## 开发与测试
 
 ```bash
-npm test        # 等价于下面四条
+npm test        # 等价于下面七条
 node tests/stream-failure.mjs
 node tests/body-limit.mjs
 node tests/image-budget.mjs
 node tests/auth.mjs
+node tests/notify.mjs
+node tests/notify-api.mjs
+node tests/client.mjs
 ```
 
 `stream-failure.mjs` 六个用例覆盖流式失败上报的回归：上游失败必须发 `response.failed` / `error` 帧
@@ -408,10 +540,26 @@ base64 字节超限时同样触发省略；未超限时一张不动；省略后�
 回 403；不带 Origin 的命令行客户端不受影响；`requireAuth` 下自动生成密钥并以 `600` 权限
 落盘；显式配置的密钥优先。
 
-未覆盖的部分（改代码时自己补测）：请求转换与配对修复、槽位换算、路由解析、附件落地、状态码映射表、
-认证。
+`notify.mjs` 三十一例覆盖通知的纯函数与调度器：颜色/数值收敛、结局徽标、按回合累加用量、
+缺数据时写「未提供」而不是伪造 0、流式旁路采集不增不减地转发每个 chunk、工具调用按 id 去重计数、
+配置存储的文件优先与坏文件回落、拒绝写入空列表、网关聚合窗口（一个任务只发一条 /
+`settleSeconds: 0` 时每个都发），以及两个踩过的真实回归：耗时不能恒为 0、
+缓存命中必须读 `cacheReadTokens`（读错名字会让「合计」看起来算错）。
 
-`index.js` 单文件、零依赖，只用到 Node 内建模块与 Web 标准（`fetch`、`Response`、`ReadableStream`）。
+`client.mjs` 用极简 React 桩把 `client.js` 的两个 slot 组件各渲染一次：注册成功、
+模块 id 与 `inject` 正确、加载中与已加载两种状态都不抛异常，并断言已加载状态下
+警示条、渠道三态徽标、结局勾选、总开关降权都真的出现在元素树里。它的意义是
+「一个会抛的组件会把整个 slot 打空」，而这种崩溃在本机没有浏览器可看。
+
+`notify-api.mjs` 九例真正起插件，覆盖设置页 API 与网关触发：GET/POST 设置、改设置后网关端口不变
+（说明没走 reconcile 重启）、POST 拿回「已保存」而不是「当前配置」的回归、带未保存覆盖值的闪动预览、
+没有渠道时 `POST /test` 如实回报空结果、流式请求的 SSE 不被旁路改写、webhook 挂掉不会把模型请求
+变成 500、以及没有 `webServer` 的组合里网关照常工作。
+
+未覆盖的部分（改代码时自己补测）：请求转换与配对修复、槽位换算、路由解析、附件落地、状态码映射表、
+认证、设置页以外的 UI 交互细节。
+
+零依赖：`index.js` 加 `src/notify/*`，只用到 Node 内建模块与 Web 标准（`fetch`、`Response`、`ReadableStream`）。
 
 ## 要求
 

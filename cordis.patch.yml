@@ -5,3 +5,47 @@
         host: '127.0.0.1'
         port: 8392
         apiKey: ''
+        # 任务完成通知。设置页（设置 → DSH 大模型网关）写入的是
+        # ~/.dsh/dsh-llm-gateway.notify.json，它优先于这里；想全部用 YAML
+        # 管理，就别在设置页里保存，或者删掉那个文件。
+        #
+        # 为什么不把设置存回这一行：改插件 config 会让它 reconcile，
+        # 也就是 server.close() 重启，正在跑的外部客户端请求会被掐断。
+        notify:
+          enabled: true
+          reasons:
+            - completed
+            - error
+            - blocked
+          notifySubagents: false
+          maxExcerptChars: 400
+          timeoutMs: 8000
+          sources:
+            gateway: true
+            session: true
+          gateway:
+            # 安静这么多秒算「任务结束」，把整段请求压成一条通知。
+            # 0 = 每个请求都发。
+            settleSeconds: 12
+            showClient: true
+          inApp:
+            enabled: false
+            flashes: 18
+            durationSeconds: 6
+            color: '#22c55e'
+          channels:
+            feishu:
+              enabled: false
+              webhook: ''
+              secret: ''
+            dingtalk:
+              enabled: false
+              webhook: ''
+              secret: ''
+            wecom:
+              enabled: false
+              webhook: ''
+            wechat:
+              enabled: false
+              serverchanSendKey: ''
+              wxpusherAppToken: ''

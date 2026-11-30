@@ -1,0 +1,225 @@
+/**
+ * 无 DOM 的冒烟测试：用极简 React 桩 + 假 ctx 跑一遍 client.js 的 apply，
+ * 并把每个已注册的 slot 组件渲染一次，确认不会抛异常。
+ *
+ * 意义：一个会抛的组件会把整个 slot entry 打空（控制台是
+ * `slot entry crashed in '<slot>'`），而这里没有浏览器可看。
+ * 渲染一次能抓住「useState 用错」「undefined.map」这类低级崩溃。
+ */
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+// 相对本文件定位：测试不该依赖某台机器上的绝对路径。
+const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8');
+
+// ---- 极简 React 桩 ----
+// 每个组件单独一份 state 表：真实的 React 也是按组件实例隔离的。
+let hookIndex = 0;
+let states = [];
+let effects = [];
+const React = {
+  createElement(type, props, ...children) {
+    // 真实 React 里 props 就是第 2 个参数；这是 smoke 桩，不做任何拍平。
+    return { type, props: { ...(props ?? {}), children: children.length ? children : undefined } };
+  },
+  useState(initial) {
+    const i = hookIndex++;
+    if (!(i in states)) states[i] = typeof initial === 'function' ? initial() : initial;
+    return [states[i], (next) => { states[i] = typeof next === 'function' ? next(states[i]) : next }];
+  },
+  useEffect(fn) { effects.push(fn) },
+  useCallback(fn) { return fn },
+};
+
+globalThis.window = {
+  __ModuleLoader__: {
+    load({ id, factory }) {
+      const module = { exports: {} };
+      const require = (name) => {
+        if (name === 'react') return React;
+        throw new Error(`unexpected require: ${name}`);
+      };
+      const result = factory(require);
+      assert.equal(id, '@morgan9668/dsh-llm-gateway', 'module id 必须与包名一致');
+      assert.equal(typeof result.apply, 'function', '必须导出 apply');
+      assert.deepEqual(result.inject, ['slots', 'locale'], "inject 必须是 ['slots','locale']");
+      globalThis.__plugin = result;
+    },
+  },
+  addEventListener() {}, removeEventListener() {},
+};
+globalThis.document = { head: { appendChild() {}, removeChild() {} }, createElement: () => ({ setAttribute() {}, remove() {}, textContent: '' }) };
+globalThis.EventSource = function () { this.addEventListener = () => {}; this.close = () => {} };
+
+// 执行 client.js（它自己调用 window.__ModuleLoader__.load）
+new Function(source)();
+
+const registered = [];
+const ctx = {
+  locale: { bind: () => (k) => k, register: () => () => {} },
+  effect: (fn) => { try { fn() } catch {} },
+  slots: {
+    inject: (owner, fn) => { fn() },
+    register: (opts, component) => { registered.push({ opts, component }); return () => {} },
+  },
+};
+
+__plugin.apply(ctx);
+
+console.log('注册的 slot:', registered.map(r => `${r.opts.name}#${r.opts.id}`).join(', '));
+assert.equal(registered.length, 2, '应当注册 2 个 slot（设置页 + 闪动覆层）');
+
+// 渲染设置页：配置加载前（settings === null）不应抛
+/**
+ * 渲染一个 slot 注册项。
+ *
+ * 注册的 component 本身是个薄壳（`() => h(SettingsPage)`），所以要先调它拿到
+ * 元素，再调元素类型那层真正的组件——真实 React 也是这样两层解析的。
+ */
+function render(component, props) {
+  hookIndex = 0;
+  states = [];
+  effects = [];
+  let tree = component(props);
+  for (let depth = 0; depth < 4 && tree && typeof tree.type === 'function'; depth += 1) {
+    hookIndex = 0;
+    tree = tree.type(tree.props);
+  }
+  // 走一遍已登记的 effect（含 useStyles），确认它们不抛
+  for (const fn of effects.splice(0)) {
+    try { fn() } catch (e) { throw new Error('effect threw: ' + e.message); }
+  }
+  return tree;
+}
+
+const page = registered.find(r => r.opts.id === 'llm-gateway');
+const veil = registered.find(r => r.opts.id === 'llm-gateway.flash');
+
+for (const props of [undefined, {}]) {
+  const tree = render(page.component, props);
+  assert.ok(tree && tree.type, '设置页必须返回一个元素');
+}
+const veilTree = render(veil.component, { store: { subscribe: () => () => {}, get: () => null } });
+assert.ok(veilTree && veilTree.type, '覆层必须返回一个元素');
+
+// 覆层在 idle 时不该是可见状态
+assert.equal(veilTree.props.className, 'lg-flash-veil');
+assert.equal(veilTree.props['aria-hidden'], 'true');
+
+/**
+ * 再渲染一次「已读到配置」的状态。
+ *
+ * 这才是页面真正有内容的那条分支：加载中的分支只渲染两行字，逻辑几乎为零。
+ * 徽标三态、总开关降权、双通知警示条、结局勾选全在这条分支里——它们最容易
+ * 因为一个 undefined 就把整个 slot 打空。
+ *
+ * 做法：给 fetch 一个固定应答，等 load() 里的 await 落地后重新渲染。
+ */
+const sampleSettings = {
+  ok: true,
+  settings: {
+    enabled: true,
+    reasons: ['completed', 'error', 'blocked'],
+    notifySubagents: false,
+    maxExcerptChars: 400,
+    timeoutMs: 8000,
+    sources: { gateway: true, session: true },
+    gateway: { settleSeconds: 12, showClient: true },
+    inApp: { enabled: true, flashes: 18, durationSeconds: 6, color: '#22c55e' },
+    channels: {
+      feishu: { enabled: true, webhook: 'https://example.com/hook', secret: '' },
+      dingtalk: { enabled: false, webhook: '', secret: '' },
+      // 勾了但没填地址：正是徽标三态要覆盖的那一格。
+      wecom: { enabled: true, webhook: '' },
+      wechat: { enabled: false, serverchanSendKey: '', wxpusherAppToken: '' },
+    },
+  },
+  status: { host: '127.0.0.1', port: 8392, listening: true, models: 70, auth: false },
+};
+globalThis.fetch = async () => ({ ok: true, json: async () => sampleSettings });
+
+// 同一个组件实例连续渲染两次：state 必须跨渲染保留，否则第二次仍是
+// 「读取配置中…」。真实 React 就是这样，桩也必须一样，不然测的是桩不是插件。
+hookIndex = 0;
+states = [];
+effects = [];
+const loading = page.component();
+const SettingsPage = loading.type;
+const instanceProps = loading.props;
+
+// 第一次渲染 → 走 useEffect 里的 load()，等它落地。
+//
+// 组件里是 `void load()`，所以 effect 的返回值不是 Promise，拿不到句柄。
+// 只能让事件循环转几圈：callApi 里有两层 await（fetch + json），
+// 一次 setTimeout(0) 足够把这条链走完。
+SettingsPage(instanceProps);
+for (const fn of effects.splice(0)) fn();
+await new Promise((resolve) => setTimeout(resolve, 10));
+
+
+// 第二次渲染：settings 已有值，进入真正的页面主体。
+hookIndex = 0;
+const loaded = SettingsPage(instanceProps);
+
+assert.ok(loaded && loaded.type === 'div', '加载完成后应当渲染页面主体');
+assert.ok(String(loaded.props.className).includes('lg-card'), '根节点应当是 lg-card');
+
+/**
+ * 只提取**叶子字符串**、不展开组件型节点。
+ *
+ * 曾经试着把 `Toggle` / `Field` 这些组件也渲染进去，但那要求桩的 hook
+ * 索引在嵌套渲染时仍然对齐——桩做不到，会读到别的组件的 state 并崩掉。
+ * 与其把测试装置写得比插件还复杂，不如只断言「页面主体里出现了什么文案」：
+ * 组件自身的文案由 slot 注册的冒烟部分保证不崩，就够了。
+ */
+const textOf = (node) => {
+  if (node === null || node === undefined) return '';
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(textOf).join('');
+  if (typeof node !== 'object') return '';
+  return textOf(node.props?.children);
+};
+
+const allText = textOf(loaded);
+
+
+// 1) 双通知警示条必须出现（sources.session 默认开）。
+assert.ok(allText.includes('本机会话会通知两次'), '两个触发源都开着时必须出现警示条');
+
+// 2) 渠道徽标三态：勾了没填地址 → 「缺少 Webhook」，而不是「未启用」。
+assert.ok(allText.includes('缺少 Webhook'), '勾选但没填 Webhook 的渠道应显示「缺少 Webhook」');
+assert.ok(allText.includes('还差 Webhook 地址'), '并提示还差什么');
+
+// 3) 结局勾选框存在（配置项不再只藏在 YAML 里）。
+assert.ok(allText.includes('通知这些结局'), '设置页应当能改通知哪些结局');
+// 五个结局的勾选框是 Toggle 组件（函数型节点），文本提取不会展开它，
+// 所以直接检查传给它的 props——这才是「界面上会有这几个选项」的真凭据。
+const reasonToggles = [];
+(function walk(node) {
+  if (node === null || node === undefined) return;
+  if (Array.isArray(node)) { node.forEach(walk); return }
+  if (typeof node !== 'object') return;
+  if (node.type && node.type.name === 'Toggle' && typeof node.props?.label === 'string') {
+    reasonToggles.push(node.props.label);
+  }
+  walk(node.props?.children);
+})(loaded);
+for (const label of ['完成', '失败', '被阻塞', '超长截断', '被中止']) {
+  assert.ok(reasonToggles.includes(label), `结局勾选里应当有「${label}」，实际：${reasonToggles.join('/')}`);
+}
+
+// 4) 网关状态条渲染出真实端口。
+assert.ok(allText.includes('8392'), '状态条应当显示监听端口');
+
+// 5) 总开关打开时不应出现「总开关已关」。
+assert.ok(!allText.includes('总开关已关'), '总开关开着时不该显示关闭态');
+
+// 6) 再来一次总开关关闭的渲染：警示条仍在，但徽标要变成关闭态。
+sampleSettings.settings.enabled = false;
+hookIndex = 0;
+const offTree = SettingsPage(instanceProps);
+const offText = textOf(offTree);
+assert.ok(offText.includes('总开关已关'), '总开关关闭时必须如实这么说，不能还显示「2 / 2 已开」');
+assert.ok(String(offTree.props.className).includes('off'), '卡片应当挂上 off 类做降权');
+
+console.log('✓ 已加载状态的整页渲染通过：警示条、三态徽标、结局勾选、总开关降权都到位');
