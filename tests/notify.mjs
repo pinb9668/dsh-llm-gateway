@@ -210,6 +210,57 @@ test('会话通知：正文超过上限会截断并带省略号', () => {
   assert.ok(!rendered.body.includes(long), '超出的部分不该出现');
 });
 
+test('通知正文不留空行（群消息要滚动，空行只是把三屏变五屏）', () => {
+  const session = renderSessionNotification({
+    reasonKind: 'completed',
+    durationMs: 633000,
+    events: [
+      { type: 'session/title', data: { title: 't' } },
+      { type: 'assistant/message', data: { turn: 1, message: { content: [{ type: 'text', text: '完成' }] }, usage: { inputTokens: 1, outputTokens: 2, totalTokens: 3 } } },
+      { type: 'tool/call', data: { turn: 1, name: 'bash' } },
+    ],
+    turn: 1,
+  });
+  const gateway = renderGatewayNotification({
+    reasonKind: 'error',
+    durationMs: 900,
+    modelLabel: 'm',
+    clientLabel: 'codex',
+    failureMessage: 'boom',
+    toolCallCount: 3,
+    protocol: 'Responses',
+    requestCount: 2,
+  });
+  for (const [label, body] of [['会话', session.body], ['网关', gateway.body]]) {
+    assert.ok(!/\n\s*\n/.test(body), `${label}通知里不该有空行：${JSON.stringify(body)}`);
+  }
+});
+
+test('耗时贴在 token 标题行，不单独占行', () => {
+  const rendered = renderSessionNotification({
+    reasonKind: 'completed',
+    durationMs: 192000,
+    events: [{ type: 'assistant/message', data: { turn: 1, message: { content: [{ type: 'text', text: 'x' }] }, usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } } }],
+    turn: 1,
+  });
+  // 同一行里既有耗时又有 token 消耗。
+  assert.match(rendered.body, /\*\*⏱️ 耗时\*\* 3分12秒\*\*|\*\*⏱️ 耗时\*\* 3分12秒[^\n]*token/, '耗时应当和 token 标题同行');
+  assert.ok(!/\n> 3分12秒/.test(rendered.body), '耗时不应再作为独立引用行出现');
+});
+
+test('工具调用那一行带 🔧 图标', () => {
+  const rendered = renderSessionNotification({
+    reasonKind: 'completed',
+    durationMs: 1000,
+    events: [
+      { type: 'assistant/message', data: { turn: 1, message: { content: [{ type: 'text', text: 'x' }] } } },
+      { type: 'tool/call', data: { turn: 1, name: 'bash' } },
+    ],
+    turn: 1,
+  });
+  assert.match(rendered.body, /🔧 \*\*工具调用\*\* 1 次/, '工具调用要带图标');
+});
+
 test('网关通知带出客户端与模型，失败时带失败原因', () => {
   const rendered = renderGatewayNotification({
     reasonKind: 'error',

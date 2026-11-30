@@ -245,7 +245,11 @@ window.__ModuleLoader__.load({
 .lg-input:disabled { opacity: .5; }
 .lg-block { border: 1px solid var(--dsw-alias-border-l2, rgba(128,128,128,.22));
   border-radius: 8px; padding: 14px 16px; margin: 12px 0; }
-.lg-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.lg-head { display: flex; align-items: baseline; justify-content: space-between;
+  gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
+/* 标题行里的行内说明：吃掉中间的余量，徽标被推到最右。 */
+.lg-head-hint { font-size: 12px; opacity: .62; line-height: 1.6;
+  flex: 1 1 auto; min-width: 0; }
 .lg-name { font-size: 14px; font-weight: 600; }
 .lg-badge { font-size: 11px; padding: 2px 8px; border-radius: 999px;
   border: 1px solid currentColor; opacity: .8; }
@@ -269,11 +273,13 @@ window.__ModuleLoader__.load({
 
 /* 网关状态条：一行只读事实，不参与任何编辑。 */
 /* 双通知警示条：左边框用警告色，一眼能看出这不是普通说明文字。 */
-.lg-warnbar { display: flex; gap: 6px; flex-wrap: wrap; align-items: baseline;
-  font-size: 12.5px; line-height: 1.65; margin: 2px 0 10px; padding: 8px 10px;
-  border-radius: 6px; border-left: 3px solid var(--dsw-alias-state-warn-primary, #c9821a);
+.lg-warnbar { display: block; font-size: 12.5px; line-height: 1.65;
+  margin: 2px 0 10px; padding: 8px 10px; border-radius: 6px;
+  /* 整句走警告色：这条提示现在只有一句话，靠颜色而不是靠加粗来区分于
+     下面的普通说明文字。左侧竖条保留，避免和渠道卡片里的黄字说明混淆。 */
+  color: var(--dsw-alias-state-warn-primary, #c9821a);
+  border-left: 3px solid var(--dsw-alias-state-warn-primary, #c9821a);
   background: var(--dsw-alias-bg-layer-2, rgba(128,128,128,.08)); }
-.lg-warnbar strong { color: var(--dsw-alias-state-warn-primary, #c9821a); flex: none; }
 
 /* 总开关关掉时，底下的设置全部暂时无意义：整体压暗，让用户一眼看出
    「不是这些开关坏了，是它们现在不算数」。 */
@@ -305,6 +311,11 @@ window.__ModuleLoader__.load({
 .lg-seg > .lg-label { display: inline-block; margin: 0; font-size: 12px; opacity: .72; white-space: nowrap; flex: none; }
 .lg-num { width: 56px; flex: none; text-align: center; padding: 6px 8px; }
 .lg-seg-text { font-size: 12px; opacity: .6; flex: none; }
+/* 行内说明：贴在「秒」右边，而不是被挤到下一行从左边重来。
+   .lg-seg-text 是 flex:none（"次"/"秒"这类单位必须如此），但一段中文句子
+   用它就会在窄侧栏里整块换行。这里允许收缩并按需折行，句子跟着单位走。 */
+.lg-inline-hint { font-size: 12px; opacity: .6; line-height: 1.6;
+  flex: 1 1 auto; min-width: 0; }
 .lg-swatch { width: 26px; height: 26px; flex: none; padding: 0; cursor: pointer;
   border-radius: 5px; overflow: hidden; background: none;
   border: 1px solid var(--dsw-alias-border-l2, rgba(128,128,128,.3)); }
@@ -468,7 +479,7 @@ window.__ModuleLoader__.load({
      * 不在每个按键上提交——用户从 18 改到 40 会路过 1、4，中间每个值都触发
      * 一次写盘 + 一次「保存中」，等于让界面跟着手抖。
      */
-    function NumberField({ label, value, min, max, unitText, onCommit, onDraft, disabled }) {
+    function NumberField({ label, value, min, max, unitText, onCommit, onDraft, disabled, width }) {
       const [draft, setDraft] = useState(String(value ?? ''))
       useEffect(() => {
         setDraft(String(value ?? ''))
@@ -490,7 +501,9 @@ window.__ModuleLoader__.load({
         { className: 'lg-seg' },
         h('span', { className: 'lg-label' }, label),
         h('input', {
+          // 默认 56px（放得下两位数）；窄行里传 width 收窄，把空间让给说明。
           className: 'lg-input lg-num',
+          style: width === undefined ? undefined : { width },
           type: 'number',
           inputMode: 'numeric',
           min,
@@ -757,27 +770,20 @@ window.__ModuleLoader__.load({
       )
 
       /**
-       * 「本机会话会通知两次」的警示条。
+       * 「通知会发两次」的警示条。
        *
-       * 这是整个改动里唯一必须让用户看懂的事实：dsh-task-notify 也在听
-       * turn/end，两个插件同时开着时，DSH 回合结束会各发一条消息、各闪一次
-       * （两层 overlay 同时播各自的节奏，比消息重复两倍还显眼）。
+       * 一句话说清三件事：还有谁在发、后果、推荐怎么办。之前写成两段解释
+       * （含「各闪一次」和逐项操作指引），读起来像故障说明书；这件事实质上
+       * 只是一个建议，所以压成一行黄字，靠左侧竖条保住视觉重量。
        *
-       * 不能只写在勾选框下面那行 12px 灰字里——用户看到两条消息的第一反应
-       * 就是「这是 bug」，然后去提 issue。所以做成显式的警示条，关掉这个
-       * 勾选后整条消失，用户立刻知道自己解决了。
+       * 只在 DSH 会话那条触发源开着时出现——关掉它，这条建议就不再适用，
+       * 整条消失，用户能立刻确认自己解决了。
        */
       const duplicateWarning = sources.session !== false
         ? h(
             'div',
             { className: 'lg-warnbar' },
-            h('strong', null, '本机会话会通知两次。'),
-            h(
-              'span',
-              null,
-              ' dsh-task-notify 也启用了，DSH 回合结束会各发一条消息、各闪一次。'
-                + '想只留一份：去「任务完成通知」页取消它的「启用通知」，或取消勾选下面这项。',
-            ),
+            '如果还安装了 task-notify 插件，通知会发两次，推荐关闭 task-notify 插件中的通知',
           )
         : null
 
@@ -794,6 +800,10 @@ window.__ModuleLoader__.load({
           'div',
           { className: 'lg-head' },
           h('span', { className: 'lg-name' }, '触发源'),
+          // 说明并进标题行：它解释的是「这两个勾选彼此独立」，属于标题的
+          // 一部分；单独占一行会把卡片撑高，还让下面的警示条看起来像
+          // 这句话的补充。窄侧栏放不下时整行折行，交给 flex-wrap。
+          h('span', { className: 'lg-head-hint' }, '两条链路互相独立，共用下面的渠道配置。'),
           h(
             'span',
             { className: `lg-badge${globalOff ? '' : ' on'}` },
@@ -802,7 +812,6 @@ window.__ModuleLoader__.load({
               : `${(sources.gateway !== false) + (sources.session !== false)} / 2 已开`,
           ),
         ),
-        h('p', { className: 'lg-hint' }, '两条链路互相独立，共用下面的渠道配置。'),
         duplicateWarning,
         h(
           'div',
@@ -877,24 +886,30 @@ window.__ModuleLoader__.load({
           ),
         ),
         // 静默窗口：只影响网关那条链路。
+        // 这行只有一个数字框加一句说明，用 6px 的小间距；18px 是给
+        // 「次数 / 时长 / 颜色」三列并排准备的，用在这里会把说明推远。
         h(
           'div',
-          { className: 'lg-controls', style: { marginTop: 12 } },
+          { className: 'lg-controls', style: { marginTop: 12, gap: '8px 6px' } },
           h(NumberField, {
             label: '网关静默窗口',
             value: settleSeconds,
             min: LIMITS.settle.min,
             max: LIMITS.settle.max,
             unitText: '秒',
+            // 这一格最长的值是三位数（300），44px 足够；收窄是为了把
+            // 右边那句说明留在同一行。默认 56px 是给「次数 / 时长」那种
+            // 三列并排留的余量，用在这里只会把说明挤下去。
+            width: '44px',
             disabled: saving || sources.gateway === false,
             onCommit: value => setPath(['gateway', 'settleSeconds'], value),
           }),
           h(
             'span',
-            { className: 'lg-seg-text' },
+            { className: 'lg-inline-hint' },
             settleSeconds === 0
               ? '每个请求都通知'
-              : `网关安静 ${settleSeconds} 秒算任务结束，整段压成一条（不影响上面的会话通知）`,
+              : `安静 ${settleSeconds} 秒算任务结束，整段压成一条（不影响会话通知）`,
           ),
         ),
       )
@@ -921,8 +936,9 @@ window.__ModuleLoader__.load({
         h(
           'p',
           { className: 'lg-hint', style: { margin: '2px 0 8px' } },
-          '网关请求或回合结束时整个程序背景闪动，与群机器人独立、无需 Webhook。'
-            + '两个触发源都开着时会各闪一次。',
+          // 「两个触发源都开着会各闪一次」不再写在这里：那句话已经由上面的
+          // 黄色警示条统一承担，重复解释只会让用户以为有两件不同的事。
+          '网关请求或回合结束时整个程序背景闪动，与群机器人独立、无需 Webhook。',
         ),
         h(
           'div',

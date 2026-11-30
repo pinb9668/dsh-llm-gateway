@@ -183,8 +183,14 @@ const textOf = (node) => {
 const allText = textOf(loaded);
 
 
-// 1) 双通知警示条必须出现（sources.session 默认开）。
-assert.ok(allText.includes('本机会话会通知两次'), '两个触发源都开着时必须出现警示条');
+// 1) 双通知警示条必须出现（sources.session 默认开），且要是一句话说清
+//    「还装了谁 / 会发两次 / 推荐怎么办」，不再是一段解释。
+assert.ok(allText.includes('task-notify'), '两个触发源都开着时必须出现警示条');
+assert.ok(allText.includes('通知会发两次'), '要说明后果');
+assert.ok(allText.includes('推荐关闭 task-notify 插件中的通知'), '要给出可执行建议');
+assert.ok(!allText.includes('各闪一次'), '过细的解释已删掉，只留一句话');
+// 「两条链路互相独立」已经并进标题行，应当紧跟在「触发源」之后。
+assert.ok(/触发源\s*两条链路互相独立/.test(allText), '说明应并进标题行');
 
 // 2) 渠道徽标三态：勾了没填地址 → 「缺少 Webhook」，而不是「未启用」。
 assert.ok(allText.includes('缺少 Webhook'), '勾选但没填 Webhook 的渠道应显示「缺少 Webhook」');
