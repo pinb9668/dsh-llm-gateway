@@ -423,6 +423,38 @@ window.__ModuleLoader__.load({
 .lg-btn-ghost:hover { background: rgba(128, 128, 128, .1); }
 .lg-btn-ghost:disabled { opacity: .55; cursor: default; }
 
+/* 「点个 star 吧」：唯一需要主动吸引注意的按钮，所以用渐变而不是幽灵样式。
+   渐变的选色有两条约束：
+     · 浅色与深色主题下都要成立——纯蓝白在浅色背景上会糊掉，所以从偏亮的
+       蓝过渡到偏深的紫，两端都有足够对比，白字始终读得清；
+     · 不能和「发送测试」的品牌蓝撞色，所以避开单一品牌色，用双色渐变。
+   悬停时把渐变位置推一下（background-position），比换颜色更省事，
+   也不会在深色主题下突然变亮。 */
+.lg-btn-star {
+  padding: 6px 14px; font-size: 12.5px; font-family: inherit; font-weight: 600;
+  color: #fff; cursor: pointer; flex: none; white-space: nowrap;
+  border: none; border-radius: 8px;
+  /* 三个停靠点都实测过：白字对比度 5.17 / 6.29 / 5.70，全部达 WCAG AA(4.5)。
+     更浅的蓝紫（#4f8cff → #a855f7）只有 3.2–4.4，白字会读不清——所以按钮
+     整体压深，而不是只在深色主题下换一套。 */
+  background-image: linear-gradient(135deg, #2563eb 0%, #4f46e5 55%, #7c3aed 100%);
+  background-size: 160% 160%;
+  background-position: 0% 50%;
+  box-shadow: 0 1px 6px rgba(37, 99, 235, .35);
+  transition: background-position .25s ease, box-shadow .25s ease, transform .12s ease;
+}
+.lg-btn-star:hover {
+  background-position: 100% 50%;
+  box-shadow: 0 2px 10px rgba(79, 70, 229, .45);
+}
+.lg-btn-star:active { transform: translateY(1px); }
+.lg-btn-star:disabled { opacity: .6; cursor: default; transform: none; }
+/* 系统开了「减少动态效果」就不做位移动画。 */
+@media (prefers-reduced-motion: reduce) {
+  .lg-btn-star { transition: box-shadow .2s ease; }
+  .lg-btn-star:active { transform: none; }
+}
+
 .lg-row-split { display: flex; align-items: center; justify-content: space-between;
   gap: 16px; margin-bottom: 10px; }
 .lg-row-split > .lg-row { margin-bottom: 0; flex: 1 1 auto; min-width: 0; }
@@ -1248,7 +1280,7 @@ window.__ModuleLoader__.load({
             h(
               'button',
               {
-                className: 'lg-btn-ghost',
+                className: 'lg-btn-star',
                 onClick: runStar,
                 disabled: starring,
                 title: '用本机 GitHub 凭据给这个仓库点星，然后打开仓库页',
