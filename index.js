@@ -19,9 +19,19 @@ import { createNotifier } from './src/notify/index.js';
 import { normalizeNotify, normalizeInApp } from './src/notify/config.js';
 import { reasonKindOf } from './src/notify/render.js';
 import { createConfigStore } from './src/notify/store.js';
+import { starRepository } from './src/notify/star.js';
 import { createStreamCollector, summarizeCollected, tapStream } from './src/notify/stream-tap.js';
 
 export const name = 'dsh-llm-gateway';
+
+/**
+ * 「点个 star」按钮调的仓库。
+ *
+ * 写死成常量、不接受请求参数：这个端点会拿到用户的 GitHub token，
+ * 如果仓库地址可以由请求方指定，它就变成了「用你的账号给任意仓库点星」。
+ * 与 package.json 里 `repository` 保持一致（有测试守着）。
+ */
+const STAR_REPO = 'pinb9668/dsh-llm-gateway';
 // `attachments` 用于把工具返回的内联图片落成真实附件，让模型能看到图；
 // 没有该服务时退化为占位文本（见 imagePlaceholder）。
 export const inject = ['llm', 'attachments'];
@@ -2544,6 +2554,36 @@ export function apply(ctx, rawConfig) {
         preview: true,
       });
       sendJson(response, 200, { ok: delivered > 0, viewers: delivered, volume });
+    });
+
+    /**
+     * 「点个 star」：用本机 GitHub 凭据给本插件的仓库点星。
+     *
+     * 为什么放在服务端：浏览器拿不到系统凭据管理器里的 token，而插件 Host
+     * 进程能通过 `git credential fill` 读到它（macOS 钥匙串 / Windows 凭据
+     * 管理器都由 Git 统一对接）。
+     *
+     * 安全边界：token 只在这次调用里用，不返回给浏览器、不写日志、不落盘。
+     * 仓库地址写死在本包 package.json 里，不接受请求参数——否则这个端点就
+     * 变成一个「用你的账号给任意仓库点星」的接口。
+     */
+    register(`${API_PREFIX}/star`, async (request, response) => {
+      if (request.method === 'OPTIONS') {
+        response.writeHead(204, { allow: 'POST, OPTIONS', 'cache-control': 'no-store' });
+        response.end();
+        return;
+      }
+      if (request.method !== 'POST') {
+        sendJson(response, 405, { error: '只接受 POST' });
+        return;
+      }
+      const result = await starRepository({ ownerRepo: STAR_REPO, log });
+      if (result.ok) {
+        log(`已${result.already ? '点过' : '点'} star：${STAR_REPO}（凭据来源：${result.source ?? '未知'}）`);
+      } else {
+        log(`点星失败：${result.detail ?? '未知原因'}`);
+      }
+      sendJson(response, 200, { ...result, repo: STAR_REPO });
     });
 
     log(`设置 API 已挂载：${API_PREFIX}`);

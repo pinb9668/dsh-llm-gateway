@@ -188,6 +188,40 @@ export function normalizeNotify(raw) {
         webhook: pickString(channels.dingtalk?.webhook),
         secret: pickString(channels.dingtalk?.secret),
       },
+      telegram: {
+        enabled: channels.telegram?.enabled === true,
+        botToken: pickString(channels.telegram?.botToken),
+        chatId: pickString(channels.telegram?.chatId),
+      },
+      slack: {
+        enabled: channels.slack?.enabled === true,
+        // 两种接入方式二选一：webhook 最简单；botToken + channel 更灵活。
+        webhook: pickString(channels.slack?.webhook),
+        botToken: pickString(channels.slack?.botToken),
+        channel: pickString(channels.slack?.channel),
+      },
+      discord: {
+        enabled: channels.discord?.enabled === true,
+        webhook: pickString(channels.discord?.webhook),
+      },
+      qq: {
+        enabled: channels.qq?.enabled === true,
+        appId: pickString(channels.qq?.appId),
+        appSecret: pickString(channels.qq?.appSecret),
+        // 目标二选一：单聊 openid 或群 groupOpenid。
+        openid: pickString(channels.qq?.openid),
+        groupOpenid: pickString(channels.qq?.groupOpenid),
+      },
+      email: {
+        enabled: channels.email?.enabled === true,
+        host: pickString(channels.email?.host),
+        port: Number.isInteger(channels.email?.port) ? channels.email.port : 465,
+        secure: typeof channels.email?.secure === 'boolean' ? channels.email.secure : undefined,
+        user: pickString(channels.email?.user),
+        pass: pickString(channels.email?.pass),
+        from: pickString(channels.email?.from),
+        to: pickString(channels.email?.to),
+      },
     },
   };
 }

@@ -23,7 +23,16 @@ import {
   statusBadge,
 } from './render.js';
 
-const CHANNEL_KINDS = ['wecom', 'feishu', 'dingtalk', 'wechat'];
+/**
+ * 全部渠道，顺序决定通知发送时的尝试顺序。
+ *
+ * 有 Webhook 的排在前面（配置成本最低），需要一整套凭据的（SMTP、QQ
+ * 机器人）排后面。这个顺序只影响日志可读性，不影响「是否发送」。
+ */
+const CHANNEL_KINDS = [
+  'feishu', 'dingtalk', 'wecom', 'discord', 'slack',
+  'telegram', 'qq', 'email', 'wechat',
+];
 
 /** 当前真正可发送的渠道列表。 */
 export function readyChannels(config) {
