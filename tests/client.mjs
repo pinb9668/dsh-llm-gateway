@@ -214,6 +214,24 @@ for (const label of ['完成', '失败', '被阻塞', '超长截断', '被中止
   assert.ok(reasonToggles.includes(label), `结局勾选里应当有「${label}」，实际：${reasonToggles.join('/')}`);
 }
 
+// 3b) 技能/插件两个开关都在，插件那个默认必须是关的。
+// 勾选框是 Toggle 组件（函数型节点），文本提取不展开它，所以查 props。
+const switchLabels = [];
+(function walk(node) {
+  if (node === null || node === undefined) return;
+  if (Array.isArray(node)) { node.forEach(walk); return }
+  if (typeof node !== 'object') return;
+  if (node.type && node.type.name === 'Toggle' && node.props?.label) {
+    switchLabels.push({ label: node.props.label, checked: node.props.checked });
+  }
+  walk(node.props?.children);
+})(loaded);
+const pluginsToggle = switchLabels.find(t => t.label === '显示插件');
+assert.ok(pluginsToggle, '找不到「显示插件」勾选框');
+assert.equal(pluginsToggle.checked, false, '「显示插件」默认必须是关的');
+const skillsToggle = switchLabels.find(t => t.label === '显示技能');
+assert.equal(skillsToggle.checked, true, '「显示技能」默认应当开着');
+
 // 4) 网关状态条渲染出真实端口。
 assert.ok(allText.includes('8392'), '状态条应当显示监听端口');
 

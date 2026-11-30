@@ -1095,6 +1095,22 @@ window.__ModuleLoader__.load({
             disabled: saving,
             onChange: value => setPath(['notifySubagents'], value),
           }),
+          h(Toggle, {
+            label: '显示技能',
+            title: '取自 skill 工具自己声明的名称，准确；没用技能时不显示',
+            checked: settings.showSkills !== false,
+            disabled: saving,
+            onChange: value => setPath(['showSkills'], value),
+          }),
+          h(Toggle, {
+            label: '显示插件',
+            // 这是全插件唯一靠推断的字段，必须在这里讲清楚，不能让人以为
+            // 它是 DSH 报出来的事实。
+            title: '默认关。DSH 的工具注册不记录归属插件，这里按工具名约定反推，插件改版换了工具名可能漏报或报错',
+            checked: settings.showPlugins === true,
+            disabled: saving,
+            onChange: value => setPath(['showPlugins'], value),
+          }),
           h(
             'button',
             { className: 'lg-btn', onClick: runTest, disabled: testing },

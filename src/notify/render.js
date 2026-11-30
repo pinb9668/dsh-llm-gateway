@@ -181,6 +181,37 @@ export function toolSummary(events, turn) {
   return { total, top };
 }
 
+/**
+ * 本轮用到的技能。
+ *
+ * **只认一条来源**：`skill` 工具调用自己在 `arguments` 里写的 `name`。
+ * 那是模型显式加载某个技能时才产生的记录，能被审计、也能在会话日志里复查。
+ *
+ * 刻意不做的事：不去猜「这个工具大概属于哪个技能」、不读技能目录去反推。
+ * 通知里写一句错的「用了 X 技能」，比不写更糟——它会被当真。
+ *
+ * `arguments` 是模型给的 JSON 字符串，可能被截断或写坏，所以逐个 try
+ * 包起来：解析失败就跳过那一条，不影响其它结果。
+ */
+export function skillNames(events, turn) {
+  const seen = new Set();
+  for (const event of events) {
+    if (event?.type !== 'tool/call') continue;
+    if (turn !== undefined && event?.data?.turn !== undefined && event.data.turn !== turn) continue;
+    if (event?.data?.name !== 'skill') continue;
+    const raw = event?.data?.arguments;
+    if (typeof raw !== 'string' || raw.trim() === '') continue;
+    try {
+      const parsed = JSON.parse(raw);
+      const name = parsed?.name;
+      if (typeof name === 'string' && name.trim() !== '') seen.add(name.trim());
+    } catch {
+      /* 参数写坏或截断：跳过这一条，不猜名字 */
+    }
+  }
+  return [...seen];
+}
+
 /** 从事件流里找最近的会话标题。 */
 export function sessionTitle(events, fallback = 'DSH 任务') {
   for (let i = events.length - 1; i >= 0; i -= 1) {
@@ -193,7 +224,7 @@ export function sessionTitle(events, fallback = 'DSH 任务') {
 }
 
 /** 正文里的三块内容：概要 / 耗时 / token。两个触发源共用。 */
-function bodyLines({ reply, tools, durationMs, usage }) {
+function bodyLines({ reply, tools, skills, plugins, durationMs, usage }) {
   const lines = [];
 
   /**
@@ -218,6 +249,16 @@ function bodyLines({ reply, tools, durationMs, usage }) {
   }
   if (tools !== undefined && tools.total > 0) {
     lines.push(`🔧 **工具调用** ${tools.total} 次${tools.top ? `（${tools.top}）` : ''}`);
+  }
+  // 技能紧跟在工具调用下面：两者回答的是同一个问题——这次用了什么。
+  // 一个技能都没用就整行不出现，不写「无」这种占位。
+  if (Array.isArray(skills) && skills.length > 0) {
+    lines.push(`🧩 **技能** ${skills.join('、')}`);
+  }
+  // 插件默认不显示：工具名到插件包的映射只能靠约定，猜错会被当真。
+  // 打开 showPlugins 才渲染，且只在真的匹配上时出现。
+  if (Array.isArray(plugins) && plugins.length > 0) {
+    lines.push(`📦 **插件** ${plugins.join('、')}`);
   }
 
   // 耗时不再单独占行：贴在 token 标题行右侧。
@@ -251,16 +292,21 @@ export function renderSessionNotification(input) {
     turn,
     maxExcerptChars = 400,
     modelLabel = '',
+    showSkills = true,
+    showPlugins = false,
   } = input;
 
   const usage = sumUsage(events, turn);
   const reply = lastReplyText(events, maxExcerptChars);
   const tools = toolSummary(events, turn);
+  // 开关在调度器里判过一次，这里按结果决定取不取——取不到自然就不渲染。
+  const skills = showSkills ? skillNames(events, turn) : [];
+  const plugins = showPlugins ? pluginNamesOf(toolNamesUsed(events, turn)) : [];
   const title = sessionTitle(events);
 
   // 第一行就是结论徽标，紧接着正文——不留空行。
   const lines = [`**${statusBadge(reasonKind)}**　${reasonLabel(reasonKind)}`];
-  lines.push(...bodyLines({ reply, tools, durationMs, usage }));
+  lines.push(...bodyLines({ reply, tools, skills, plugins, durationMs, usage }));
 
   const titleLine = modelLabel ? `${title} · ${modelLabel}` : title;
   return { title: titleLine, body: lines.join('\n') };
@@ -313,6 +359,8 @@ export function renderGatewayNotification(input) {
     requestCount = 1,
     reply = '',
     toolCallCount = 0,
+    skills,
+    plugins,
     usage,
     maxExcerptChars = 400,
     failureMessage = '',
@@ -325,6 +373,8 @@ export function renderGatewayNotification(input) {
   lines.push(...bodyLines({
     reply: clampExcerpt(reply, maxExcerptChars),
     tools: toolCallCount > 0 ? { total: toolCallCount, top: '' } : undefined,
+    skills,
+    plugins,
     durationMs,
     usage,
   }));
@@ -350,4 +400,60 @@ export function formatGatewayStatus(status) {
   }
   const auth = status.auth === true ? '需 Bearer 认证' : '免认证（仅回环）';
   return { ok: true, text: `监听 ${where} · ${status.models} 个模型 · ${auth}` };
+}
+
+/* ------------------------------------------------------------------ *
+ * 插件（可选，默认关）
+ * ------------------------------------------------------------------ */
+
+/**
+ * 工具名 → 插件包的保守映射。
+ *
+ * **这是全文件唯一一处「猜」**，所以默认关闭（见 config.js 的 showPlugins）。
+ *
+ * 为什么只能猜：DSH 的 `tools.register()` 不记录注册者，会话事件里也没有
+ * 插件字段。要精确回答「用了哪个插件」，只能改 DSH 核心，那不是插件该做的事。
+ *
+ * 所以这里只收录**工具名与插件一一对应、且改名会在上游立刻暴露**的几项，
+ * 并且：
+ *   · 只认明确的前缀/全名，不做模糊匹配；
+ *   · 内置工具（bash/read/edit/…）一律不在此表，绝不会被错认成插件；
+ *   · 匹配不上就返回空，宁可不显示，也不写一个错的包名。
+ *
+ * 已知的错判风险（打开开关前值得知道）：
+ *   · 同一个工具名如果被另一个插件抢占（DSH 允许覆盖），这里仍报旧插件；
+ *   · 插件改版换了工具名，这里会漏报（表现为那一行少一个名字）。
+ */
+const TOOL_PLUGIN_HINTS = [
+  // 工具名前缀 → npm 包名
+  { prefix: 'web_', pkg: 'dsh-web-search-pro' },
+  { prefix: 'browser_', pkg: '@anweat/dsh-browser' },
+  { prefix: 'gh_', pkg: '@perrylink/dsh-github' },
+  { names: ['pr_create', 'pr_merge', 'pr_update', 'issue_open', 'issue_comment', 'issue_close', 'review_post'], pkg: '@perrylink/dsh-github' },
+  { names: ['workflow'], pkg: '@deepseek-ai/dsh-workflow-ptc' },
+];
+
+/** 从一堆工具名里反推插件包名（保守，匹配不上就不返回）。 */
+export function pluginNamesOf(toolNames) {
+  const found = new Set();
+  for (const name of Array.isArray(toolNames) ? toolNames : []) {
+    if (typeof name !== 'string' || name === '') continue;
+    for (const hint of TOOL_PLUGIN_HINTS) {
+      if (hint.names !== undefined && hint.names.includes(name)) { found.add(hint.pkg); continue }
+      if (hint.prefix !== undefined && name.startsWith(hint.prefix)) found.add(hint.pkg);
+    }
+  }
+  return [...found];
+}
+
+/** 本轮调用过的所有工具名（去重）。插件映射的输入。 */
+export function toolNamesUsed(events, turn) {
+  const names = new Set();
+  for (const event of events) {
+    if (event?.type !== 'tool/call') continue;
+    if (turn !== undefined && event?.data?.turn !== undefined && event.data.turn !== turn) continue;
+    const name = event?.data?.name;
+    if (typeof name === 'string' && name !== '') names.add(name);
+  }
+  return [...names];
 }

@@ -140,6 +140,15 @@ export function normalizeNotify(raw) {
       // Codex / SDK / 脚本各自的调用。
       showClient: gateway.showClient !== false,
     },
+    /**
+     * 是否在通知里显示「技能 / 插件」。
+     *
+     * 技能默认开：名字来自 `skill` 工具自己的参数，准确。
+     * 插件默认**关**：DSH 的工具注册不记录归属插件，只能靠工具名约定反推，
+     * 猜错会被当成事实。想看的用户自己打开，并知道这个前提。
+     */
+    showSkills: config.showSkills !== false,
+    showPlugins: config.showPlugins === true,
     inApp: normalizeInApp(config.inApp),
     channels: {
       wechat: {

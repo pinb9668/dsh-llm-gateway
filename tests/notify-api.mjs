@@ -28,6 +28,19 @@ const test = (name, fn) => tests.push({ name, fn });
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/**
+ * 测试必须改写 HOME，否则插件的配置文件会落到用户真实的
+ * ~/.dsh/dsh-llm-gateway.notify.json 上——一次跑测试就把用户的设置改了。
+ *
+ * 做法：整个文件开头把 HOME 指向一个一次性目录，进程退出时删掉。
+ * 单个用例里再用子目录，保证用例之间也不互相影响。
+ */
+const SANDBOX_HOME = mkdtempSync(join(tmpdir(), 'gw-test-home-'));
+process.env.HOME = SANDBOX_HOME;
+process.on('exit', () => {
+  try { rmSync(SANDBOX_HOME, { recursive: true, force: true }) } catch { /* 清不掉就算了 */ }
+});
+
 function freePort() {
   return new Promise((resolve, reject) => {
     const srv = net.createServer();
@@ -183,7 +196,7 @@ function callRoute(ctx, path, { method = 'GET', body = undefined } = {}) {
 /* ----------------------------- 设置 API ----------------------------- */
 
 test('GET /api/llm-gateway/settings 返回配置与网关状态', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'gw-api-'));
+  const dir = mkdtempSync(join(SANDBOX_HOME, 'case-'));
   process.env.HOME = dir;
   try {
     await withGateway({ llmStream: okStreamScript() }, async ({ ctx }) => {
@@ -203,7 +216,7 @@ test('GET /api/llm-gateway/settings 返回配置与网关状态', async () => {
 });
 
 test('POST settings 写入后 GET 读得到，且网关没有重启', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'gw-api-'));
+  const dir = mkdtempSync(join(SANDBOX_HOME, 'case-'));
   process.env.HOME = dir;
   try {
     await withGateway({ llmStream: okStreamScript() }, async ({ port, ctx }) => {
@@ -228,7 +241,7 @@ test('POST settings 写入后 GET 读得到，且网关没有重启', async () =
 });
 
 test('POST settings 拿回的是「已保存」而不是「当前配置」', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'gw-api-'));
+  const dir = mkdtempSync(join(SANDBOX_HOME, 'case-'));
   process.env.HOME = dir;
   try {
     await withGateway({ llmStream: okStreamScript() }, async ({ ctx }) => {
@@ -247,7 +260,7 @@ test('POST settings 拿回的是「已保存」而不是「当前配置」', asy
 });
 
 test('POST /flash 带未保存的覆盖值，预览的效果就是真实效果', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'gw-api-'));
+  const dir = mkdtempSync(join(SANDBOX_HOME, 'case-'));
   process.env.HOME = dir;
   try {
     await withGateway({ llmStream: okStreamScript() }, async ({ ctx }) => {
@@ -268,7 +281,7 @@ test('POST /flash 带未保存的覆盖值，预览的效果就是真实效果',
 });
 
 test('POST /test 没有渠道时如实回报空结果，不假装成功', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'gw-api-'));
+  const dir = mkdtempSync(join(SANDBOX_HOME, 'case-'));
   process.env.HOME = dir;
   try {
     await withGateway({ llmStream: okStreamScript() }, async ({ ctx }) => {
@@ -285,7 +298,7 @@ test('POST /test 没有渠道时如实回报空结果，不假装成功', async 
 /* --------------------------- 网关请求触发 --------------------------- */
 
 test('非流式请求结束后会记一条通知（窗口到期后收口）', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'gw-api-'));
+  const dir = mkdtempSync(join(SANDBOX_HOME, 'case-'));
   process.env.HOME = dir;
   try {
     await withGateway({
@@ -314,7 +327,7 @@ test('非流式请求结束后会记一条通知（窗口到期后收口）', as
 });
 
 test('流式请求：通知旁路不改变客户端收到的 SSE', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'gw-api-'));
+  const dir = mkdtempSync(join(SANDBOX_HOME, 'case-'));
   process.env.HOME = dir;
   try {
     await withGateway({ llmStream: okStreamScript('hello world') }, async ({ port }) => {
@@ -338,7 +351,7 @@ test('流式请求：通知旁路不改变客户端收到的 SSE', async () => {
 });
 
 test('通知发送失败不会把请求变成 500', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'gw-api-'));
+  const dir = mkdtempSync(join(SANDBOX_HOME, 'case-'));
   process.env.HOME = dir;
   try {
     await withGateway({ llmStream: okStreamScript('ok') }, async ({ port, ctx }) => {
@@ -374,7 +387,7 @@ test('通知发送失败不会把请求变成 500', async () => {
 });
 
 test('宿主没有 webServer 时插件照常工作，只是没有设置页', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'gw-api-'));
+  const dir = mkdtempSync(join(SANDBOX_HOME, 'case-'));
   process.env.HOME = dir;
   try {
     const port = await freePort();

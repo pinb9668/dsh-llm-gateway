@@ -261,6 +261,10 @@ export function createNotifier({ readConfig, log, hub }) {
       turn,
       maxExcerptChars: config.maxExcerptChars,
       modelLabel: modelLabel ?? '',
+      // 技能/插件由渲染层从事件里取；这里只传「要不要显示」，
+      // 保持配置判断集中在调度器一处。
+      showSkills: config.showSkills,
+      showPlugins: config.showPlugins,
     });
     await dispatch(rendered, reasonKind);
     void session;

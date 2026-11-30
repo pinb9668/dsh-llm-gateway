@@ -22,6 +22,8 @@ import {
 } from '../src/notify/config.js';
 import { createNotifier, readyChannels } from '../src/notify/index.js';
 import {
+  pluginNamesOf,
+  skillNames,
   formatDuration,
   formatNumber,
   reasonKindOf,
@@ -259,6 +261,67 @@ test('工具调用那一行带 🔧 图标', () => {
     turn: 1,
   });
   assert.match(rendered.body, /🔧 \*\*工具调用\*\* 1 次/, '工具调用要带图标');
+});
+
+test('技能名只从 skill 工具的参数里取，参数坏了就跳过', () => {
+  const events = [
+    { type: 'assistant/message', data: { turn: 1, message: { content: [{ type: 'text', text: 'x' }] } } },
+    { type: 'tool/call', data: { turn: 1, name: 'skill', arguments: JSON.stringify({ name: 'dsh-doc' }) } },
+    { type: 'tool/call', data: { turn: 1, name: 'skill', arguments: JSON.stringify({ name: 'dsh-web-search-pro' }) } },
+    // 同一个技能加载两次：只算一次。
+    { type: 'tool/call', data: { turn: 1, name: 'skill', arguments: JSON.stringify({ name: 'dsh-doc' }) } },
+    // 参数被截断/写坏：跳过，不猜名字。
+    { type: 'tool/call', data: { turn: 1, name: 'skill', arguments: '{"name":"dsh-' } },
+    // 别的工具带 name 参数：不算技能。
+    { type: 'tool/call', data: { turn: 1, name: 'bash', arguments: JSON.stringify({ name: 'dsh-fake' }) } },
+  ];
+  assert.deepEqual(skillNames(events, 1), ['dsh-doc', 'dsh-web-search-pro']);
+});
+
+test('技能行只在真的用到技能时出现，不用时不写占位', () => {
+  const withSkill = renderSessionNotification({
+    reasonKind: 'completed', durationMs: 1000, turn: 1,
+    events: [
+      { type: 'assistant/message', data: { turn: 1, message: { content: [{ type: 'text', text: 'x' }] } } },
+      { type: 'tool/call', data: { turn: 1, name: 'skill', arguments: JSON.stringify({ name: 'dsh-doc' }) } },
+    ],
+  });
+  assert.match(withSkill.body, /🧩 \*\*技能\*\* dsh-doc/);
+
+  const without = renderSessionNotification({
+    reasonKind: 'completed', durationMs: 1000, turn: 1,
+    events: [{ type: 'assistant/message', data: { turn: 1, message: { content: [{ type: 'text', text: 'x' }] } } }],
+  });
+  assert.ok(!without.body.includes('技能'), '没用技能时不该出现这一行');
+});
+
+test('showSkills 关掉后技能行消失', () => {
+  const rendered = renderSessionNotification({
+    reasonKind: 'completed', durationMs: 1000, turn: 1, showSkills: false,
+    events: [
+      { type: 'assistant/message', data: { turn: 1, message: { content: [{ type: 'text', text: 'x' }] } } },
+      { type: 'tool/call', data: { turn: 1, name: 'skill', arguments: JSON.stringify({ name: 'dsh-doc' }) } },
+    ],
+  });
+  assert.ok(!rendered.body.includes('dsh-doc'), '关掉后不该出现技能名');
+});
+
+test('插件映射默认不渲染，且绝不把内置工具错认成插件', () => {
+  const events = [
+    { type: 'assistant/message', data: { turn: 1, message: { content: [{ type: 'text', text: 'x' }] } } },
+    { type: 'tool/call', data: { turn: 1, name: 'web_call' } },
+    { type: 'tool/call', data: { turn: 1, name: 'bash' } },
+    { type: 'tool/call', data: { turn: 1, name: 'read' } },
+  ];
+  // 内置工具永远不映射。
+  assert.deepEqual(pluginNamesOf(['bash', 'read', 'edit', 'write', 'grep']), []);
+  // 默认关：正文里没有插件行。
+  const off = renderSessionNotification({ reasonKind: 'completed', durationMs: 1000, turn: 1, events });
+  assert.ok(!off.body.includes('📦'), '默认不该出现插件行');
+  // 打开后出现，且只报真正的插件。
+  const on = renderSessionNotification({ reasonKind: 'completed', durationMs: 1000, turn: 1, events, showPlugins: true });
+  assert.match(on.body, /📦 \*\*插件\*\* dsh-web-search-pro/);
+  assert.ok(!on.body.includes('bash、'), '内置工具不该进插件行');
 });
 
 test('网关通知带出客户端与模型，失败时带失败原因', () => {
