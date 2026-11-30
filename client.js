@@ -27,6 +27,20 @@ window.__ModuleLoader__.load({
     /** 与 Host 的 patch row id 一致。 */
     const NS = 'llm-gateway'
 
+    /**
+     * 设置侧栏的插件图标（128×128 PNG，内联成 data URL）。
+     *
+     * DSH 的图标元数据（`meta.icon`）只由**插件管理器**读取并渲染；设置页
+     * 侧栏走的是另一个 slot —— `settings.section.icon`，它不读 Host 的
+     * meta，需要插件自己注册一个组件。
+     *
+     * 所以这里把图标内联进 client.js：客户端拿不到 Host 侧的 `meta.icon`
+     * （那是另一个进程算出来的 base64），要在这里自己带一份。
+     * 3.6 KB 的 base64 换来侧栏里能被一眼认出来，值得。
+     */
+    const NAV_ICON = 'data:image/png;base64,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'
+
+
     const DICT = {
       // 导航名必须同时覆盖「网关」和「通知」：侧栏里紧挨着还有
       // dsh-task-notify 的「任务完成通知」，只写「DSH 大模型网关」的话，
@@ -1991,6 +2005,24 @@ window.__ModuleLoader__.load({
         ctx.slots.register(
           { name: 'settings.section', id: 'llm-gateway', order: 37, label: () => t('nav'), locale: NS },
           () => h(SettingsPage),
+        ),
+      )
+
+      /**
+       * 侧栏图标：`settings.section.icon` 用 `{ only: row.id }` 定位，
+       * 所以 id 必须与上面那个 section **完全一致**。两者用同一个常量，
+       * 让配对是结构性的而不是靠约定。
+       */
+      ctx.slots.inject('settings.section.icon', () =>
+        ctx.slots.register(
+          { name: 'settings.section.icon', id: 'llm-gateway', locale: NS },
+          props => h('img', {
+            src: NAV_ICON,
+            width: typeof props?.size === 'number' ? props.size : 16,
+            height: typeof props?.size === 'number' ? props.size : 16,
+            alt: '',
+            style: { display: 'block', borderRadius: 4 },
+          }),
         ),
       )
 

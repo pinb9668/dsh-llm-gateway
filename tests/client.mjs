@@ -73,7 +73,13 @@ const ctx = {
 __plugin.apply(ctx);
 
 console.log('注册的 slot:', registered.map(r => `${r.opts.name}#${r.opts.id}`).join(', '));
-assert.equal(registered.length, 2, '应当注册 2 个 slot（设置页 + 闪动覆层）');
+// 三个：设置页 + 侧栏图标 + 闪动覆层。
+// 侧栏图标走 `settings.section.icon`，是设置页那项能显示插件图标的原因。
+assert.equal(registered.length, 3, '应当注册 3 个 slot（设置页 + 侧栏图标 + 闪动覆层）');
+assert.ok(
+  registered.some((r) => r.opts.name === 'settings.section.icon' && r.opts.id === 'llm-gateway'),
+  '必须有 id 与 section 一致的侧栏图标',
+);
 
 // 渲染设置页：配置加载前（settings === null）不应抛
 /**

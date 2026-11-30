@@ -326,7 +326,17 @@ export function renderSessionNotification(input) {
   const title = sessionTitle(events);
 
   // 第一行就是结论徽标，紧接着正文——不留空行。
-  const lines = [`**${statusBadge(reasonKind, lang)}**　${reasonLabel(reasonKind, lang)}`];
+  // 首行只留徽标。
+  //
+  // 徽标已经写明结局（✅ Task completed / ⚠️ Output truncated），再拼一个
+  // reasonLabel 就是同一句话说两遍——英文下尤其明显：
+  // 「Task completed　Completed」。
+  //
+  // 唯一需要补 label 的情况是结局不在我们认识的列表里（徽标退化成
+  // 「回合结束」），那时把原始 kind 带出来更有用。
+  const known = ['completed', 'error', 'blocked', 'max-tokens', 'aborted', 'interrupted'];
+  const badge = statusBadge(reasonKind, lang);
+  const lines = [`**${badge}**${known.includes(reasonKind) ? '' : `　${reasonLabel(reasonKind, lang)}`}`];
   lines.push(...bodyLines({ reply, tools, skills, plugins, showSkills, showPlugins, durationMs, usage, lang }));
 
   const titleLine = modelLabel ? `${title} · ${modelLabel}` : title;
@@ -388,7 +398,17 @@ export function renderGatewayNotification(input) {
     lang = 'zh',
   } = input;
 
-  const lines = [`**${statusBadge(reasonKind, lang)}**　${reasonLabel(reasonKind, lang)}`];
+  // 首行只留徽标。
+  //
+  // 徽标已经写明结局（✅ Task completed / ⚠️ Output truncated），再拼一个
+  // reasonLabel 就是同一句话说两遍——英文下尤其明显：
+  // 「Task completed　Completed」。
+  //
+  // 唯一需要补 label 的情况是结局不在我们认识的列表里（徽标退化成
+  // 「回合结束」），那时把原始 kind 带出来更有用。
+  const known = ['completed', 'error', 'blocked', 'max-tokens', 'aborted', 'interrupted'];
+  const badge = statusBadge(reasonKind, lang);
+  const lines = [`**${badge}**${known.includes(reasonKind) ? '' : `　${reasonLabel(reasonKind, lang)}`}`];
   if (reasonKind === 'error' && failureMessage !== '') {
     lines.push(translator(lang)('label.failure'), `> ${failureMessage}`);
   }

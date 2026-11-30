@@ -72,6 +72,30 @@ test('网关通知：失败原因与请求块也跟随语言', () => {
   assert.match(en, /2 requests/);
 });
 
+test('首行不重复写结局（Task completed 后面不再跟 Completed）', () => {
+  // 用户截图确认的问题：徽标「Task completed」后面又拼了一个「Completed」。
+  for (const lang of ['en', 'zh']) {
+    for (const kind of ['completed', 'error', 'blocked', 'max-tokens', 'aborted']) {
+      const first = renderSessionNotification({
+        reasonKind: kind, durationMs: 1000, events, turn: 1, lang,
+      }).body.split('\n')[0];
+      // 首行只应有一个「结局」概念：去掉 ** 与全角空格后，不应再出现第二个词。
+      const plain = first.replace(/\*\*/g, '').trim();
+      const words = plain.split(/\u3000|\s+/).filter(Boolean);
+      // 形如「✅ Task completed」= 3 段（图标 + Task + completed）；
+      // 中文「✅ 任务完成」= 2 段。出现更多段就说明拼了 second 词。
+      assert.ok(words.length <= 3, `${lang}/${kind} 首行重复了结局：${first}`);
+    }
+  }
+});
+
+test('未知结局才补出原始 kind', () => {
+  const first = renderSessionNotification({
+    reasonKind: 'weird-kind', durationMs: 1000, events, turn: 1, lang: 'en',
+  }).body.split('\n')[0];
+  assert.ok(first.includes('weird-kind'), `未知结局应当带出原始 kind：${first}`);
+});
+
 test('缺省语言是中文（不传 lang 时行为不变）', () => {
   const withDefault = renderSessionNotification({ reasonKind: 'completed', durationMs: 1000, events, turn: 1 }).body;
   const explicitZh = renderSessionNotification({ reasonKind: 'completed', durationMs: 1000, events, turn: 1, lang: 'zh' }).body;
