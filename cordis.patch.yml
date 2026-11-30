@@ -17,6 +17,7 @@
             - completed
             - error
             - blocked
+            - max-tokens
           notifySubagents: false
           maxExcerptChars: 400
           timeoutMs: 8000
@@ -33,6 +34,10 @@
             # 0 = 每个请求都发。
             settleSeconds: 12
             showClient: true
+          # 声音通知：任务结束时响一声。默认关——声音比视觉打扰强得多。
+          sound:
+            enabled: false
+            volume: 0.5
           inApp:
             enabled: false
             flashes: 18

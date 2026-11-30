@@ -118,11 +118,37 @@ export function createNotifier({ readConfig, log, hub }) {
     }));
   }
 
+  /**
+   * 声音通知：与闪动用**两个独立事件**。
+   *
+   * 不并进 flash 事件里，是因为两者是独立的开关：用户可以只要声音、
+   * 只要视觉，或都要。并成一个事件就得在客户端再拆，而那意味着客户端要
+   * 知道一份服务端配置——设置一改，已经打开的页面就会用旧规则继续响。
+   *
+   * 开关值随事件一起下发（`volume`），客户端不需要自己读配置：关掉之后
+   * 服务端不再发这个事件，页面自然安静，不用等刷新。
+   */
+  function emitSound({ reasonKind } = {}) {
+    const config = currentConfig();
+    if (!config.enabled) return 0;
+    if (config.sound.enabled !== true) return 0;
+    return hub.emit('sound', {
+      // 每条带自己的 id：页面据此去重，EventSource 断线重连会重发最后一段帧。
+      id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+      volume: config.sound.volume,
+      reasonKind: reasonKind ?? '',
+      badge: statusBadge(reasonKind),
+      at: Date.now(),
+    });
+  }
+
   /** 把一条渲染好的通知发出去：先闪屏，再发群。 */
   async function dispatch(rendered, reasonKind) {
     // 闪屏是本机的，不该等网络。deliver 最长要等 timeoutMs（默认 8 秒），
     // 排在它后面会让界面延迟到那时才闪，而那时用户早就切走看别的了。
+    // 闪动与声音互相独立：任意一个关掉都不影响另一个。
     emitFlash({ reasonKind, title: rendered.title });
+    emitSound({ reasonKind });
     await deliver(rendered);
   }
 
@@ -296,6 +322,7 @@ export function createNotifier({ readConfig, log, hub }) {
     readyChannels: () => readyChannels(currentConfig()),
     deliver,
     emitFlash,
+    emitSound,
     recordGatewayRequest,
     notifySession,
     sendTest,

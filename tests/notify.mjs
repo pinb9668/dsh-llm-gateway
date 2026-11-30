@@ -84,7 +84,9 @@ test('normalizeNotify 缺字段取默认值，两个触发源默认都开', () =
   assert.equal(config.enabled, true);
   assert.deepEqual(config.sources, { gateway: true, session: true });
   assert.equal(config.gateway.settleSeconds, 12);
-  assert.deepEqual(config.reasons, ['completed', 'error', 'blocked']);
+  // max-tokens 现在也在默认名单里：被截断的任务看起来完成了，但答案是半截的。
+  assert.deepEqual(config.reasons, ['completed', 'error', 'blocked', 'max-tokens']);
+  assert.deepEqual(config.sound, { enabled: false, volume: 0.5 }, '声音默认关');
   assert.equal(config.timeoutMs, 8000);
 });
 
@@ -544,6 +546,36 @@ test('网关请求的耗时取自请求进网关的时刻，不是收尾时刻',
   // 合理区间，而不是钉死某一种取整方式。
   assert.ok(/[23]秒/.test(rendered.body), `耗时应当约 2–3 秒，实际正文：${rendered.body}`);
   assert.ok(!/> 0毫秒/.test(rendered.body), '不能显示 0 毫秒');
+});
+
+test('声音通知默认关闭，且与闪动互相独立', async () => {
+  // 默认：两者都不响。
+  const silent = createNotifier({ readConfig: () => ({}), log: () => {}, hub: fakeHub() });
+  assert.deepEqual(silent.currentConfig().sound, { enabled: false, volume: 0.5 });
+  silent.dispose();
+
+  // 只开声音：闪动不该跟着亮。
+  const hubSound = fakeHub();
+  const soundOnly = createNotifier({
+    readConfig: () => ({ sound: { enabled: true, volume: 0.8 }, inApp: { enabled: false } }),
+    log: () => {}, hub: hubSound,
+  });
+  await soundOnly.notifySession({ session: {}, events: [], reasonKind: 'completed', durationMs: 1, turn: 1 });
+  assert.equal(hubSound.events.filter(e => e.event === 'sound').length, 1, '应发一条 sound');
+  assert.equal(hubSound.events.filter(e => e.event === 'flash').length, 0, '闪动关着就不该有 flash');
+  assert.equal(hubSound.events[0].data.volume, 0.8, '音量应随事件下发');
+  soundOnly.dispose();
+
+  // 只开闪动：声音不该跟着响。
+  const hubFlash = fakeHub();
+  const flashOnly = createNotifier({
+    readConfig: () => ({ sound: { enabled: false }, inApp: { enabled: true, flashes: 2, durationSeconds: 1 } }),
+    log: () => {}, hub: hubFlash,
+  });
+  await flashOnly.notifySession({ session: {}, events: [], reasonKind: 'completed', durationMs: 1, turn: 1 });
+  assert.equal(hubFlash.events.filter(e => e.event === 'sound').length, 0, '声音关着就不该响');
+  assert.equal(hubFlash.events.filter(e => e.event === 'flash').length, 1);
+  flashOnly.dispose();
 });
 
 test('总开关关掉时连闪动都不发', async () => {

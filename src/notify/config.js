@@ -21,8 +21,14 @@ export const DEFAULT_FLASH_FLASHES = 18;
 export const DEFAULT_FLASH_SECONDS = 6;
 export const DEFAULT_FLASH_COLOR = '#22c55e';
 
-/** 默认只在这些回合结局下通知。 */
-export const DEFAULT_REASONS = ['completed', 'error', 'blocked'];
+/**
+ * 默认在这些结局下通知。
+ *
+ * `max-tokens`（输出被截断）默认开启：被截断的任务「看起来完成了」，但答案
+ * 是半截的——这正是最需要有人看一眼的情况。用户看到通知才知道该接着让它
+ * 说完，而不是以为任务已经结束。
+ */
+export const DEFAULT_REASONS = ['completed', 'error', 'blocked', 'max-tokens'];
 
 /** 允许出现在 reasons 里的结局。设置页按这个列表画勾选框。 */
 export const REASON_CHOICES = [
@@ -149,6 +155,18 @@ export function normalizeNotify(raw) {
      */
     showSkills: config.showSkills !== false,
     showPlugins: config.showPlugins === true,
+    /**
+     * 声音通知：任务结束时有声提示，与界面闪动、群机器人都独立。
+     *
+     * 默认**关**。声音比视觉打扰性强得多——用户戴着耳机开会时突然响一声
+     * 是很糟的体验，所以这个能力必须由用户主动打开。
+     */
+    sound: {
+      enabled: config.sound?.enabled === true,
+      // 音量 0–1，留两位小数就够。钳在 0.05 以上：调到 0 却显示「已开启」
+      // 会让人以为坏了，静音应该用开关而不是音量。
+      volume: clampNumber(config.sound?.volume, 0.05, 1, 0.5),
+    },
     inApp: normalizeInApp(config.inApp),
     channels: {
       wechat: {

@@ -48,7 +48,13 @@ globalThis.window = {
   },
   addEventListener() {}, removeEventListener() {},
 };
-globalThis.document = { head: { appendChild() {}, removeChild() {} }, createElement: () => ({ setAttribute() {}, remove() {}, textContent: '' }) };
+globalThis.document = {
+  head: { appendChild() {}, removeChild() {} },
+  createElement: () => ({ setAttribute() {}, remove() {}, textContent: '' }),
+  // 声音通知在首次交互时解锁音频，会往 document 上挂 pointerdown/keydown。
+  addEventListener: () => {},
+  removeEventListener: () => {},
+};
 globalThis.EventSource = function () { this.addEventListener = () => {}; this.close = () => {} };
 
 // 执行 client.js（它自己调用 window.__ModuleLoader__.load）
@@ -231,6 +237,11 @@ assert.ok(pluginsToggle, '找不到「显示插件」勾选框');
 assert.equal(pluginsToggle.checked, false, '「显示插件」默认必须是关的');
 const skillsToggle = switchLabels.find(t => t.label === '显示技能');
 assert.equal(skillsToggle.checked, true, '「显示技能」默认应当开着');
+// 「子代理会话也通知」已换成「开启声音通知」。
+assert.ok(!switchLabels.some(t => t.label === '子代理会话也通知'), '「子代理」应该已被移除');
+const soundToggle = switchLabels.find(t => t.label === '开启声音通知');
+assert.ok(soundToggle, '找不到「开启声音通知」勾选框');
+assert.equal(soundToggle.checked, false, '「开启声音通知」默认必须是关的');
 
 // 4) 网关状态条渲染出真实端口。
 assert.ok(allText.includes('8392'), '状态条应当显示监听端口');

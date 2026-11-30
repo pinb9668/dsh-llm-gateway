@@ -2512,6 +2512,40 @@ export function apply(ctx, rawConfig) {
       sendJson(response, 200, { ok: delivered > 0, viewers: delivered, settings: preview });
     });
 
+    /**
+     * 「试听」：让页面响一声，不落盘也不改配置。
+     *
+     * 和 `/flash` 同一个理由：用户要把声音调到合适才保存，逼他先保存
+     * 再试听，这个按钮就只对已经点过保存的人有用。
+     *
+     * 它**不看** sound.enabled——用户正站在设置页上点试听，取消勾选之后
+     * 还想听一眼再决定，拦下来只会让人以为按钮坏了。
+     */
+    register(`${API_PREFIX}/sound`, async (request, response) => {
+      if (request.method === 'OPTIONS') {
+        response.writeHead(204, { allow: 'POST, OPTIONS', 'cache-control': 'no-store' });
+        response.end();
+        return;
+      }
+      if (request.method !== 'POST') {
+        sendJson(response, 405, { error: '只接受 POST' });
+        return;
+      }
+      const body = await readBody(request);
+      const volume = normalizeNotify({
+        sound: { enabled: true, volume: body?.sound?.volume ?? notifier.currentConfig().sound.volume },
+      }).sound.volume;
+      const delivered = notifyHub.emit('sound', {
+        id: `preview-${Date.now().toString(36)}`,
+        volume,
+        reasonKind: '',
+        badge: '试听',
+        at: Date.now(),
+        preview: true,
+      });
+      sendJson(response, 200, { ok: delivered > 0, viewers: delivered, volume });
+    });
+
     log(`设置 API 已挂载：${API_PREFIX}`);
   });
 

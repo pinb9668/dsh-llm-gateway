@@ -1,6 +1,6 @@
 {
   "name": "@morgan9668/dsh-llm-gateway",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "type": "module",
   "description": "本地 OpenAI 兼容网关，把 DSH 里注册的每个模型暴露给 Codex 等外部客户端；同时接管任务完成通知（飞书 / 钉钉 / 企业微信 / 微信，含 DSH 界面闪动）。",
   "author": "chenzhao",
