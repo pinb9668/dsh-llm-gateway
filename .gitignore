@@ -1,3 +1,6 @@
 # Backup snapshots kept locally while iterating; never published.
 *.bak
 *.bak-*
+
+# npm pack 产物：本地打包用于 plugin_manager 安装，不属于源码。
+*.tgz
