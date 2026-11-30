@@ -192,6 +192,7 @@ export function createNotifier({ readConfig, log, hub }) {
       usage: task.usage,
       maxExcerptChars: config.maxExcerptChars,
       failureMessage: task.failureMessage,
+      lang: config.lang,
     });
     await dispatch(rendered, task.reasonKind);
   }
@@ -300,6 +301,7 @@ export function createNotifier({ readConfig, log, hub }) {
       // 保持配置判断集中在调度器一处。
       showSkills: config.showSkills,
       showPlugins: config.showPlugins,
+      lang: config.lang,
     });
     await dispatch(rendered, reasonKind);
     void session;

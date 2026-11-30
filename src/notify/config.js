@@ -12,6 +12,8 @@
  * 但界面写着 60」这种事。
  */
 
+import { normalizeLang } from './i18n.js';
+
 /** DSH 内部通知（界面闪动）的边界。 */
 export const IN_APP_MIN_FLASHES = 1;
 export const IN_APP_MAX_FLASHES = 60;
@@ -155,6 +157,14 @@ export function normalizeNotify(raw) {
      */
     showSkills: config.showSkills !== false,
     showPlugins: config.showPlugins === true,
+    /**
+     * 通知正文的语言。
+     *
+     * Host 侧拿不到浏览器的语言偏好（它存在客户端），所以由设置页在语言
+     * 变化时把这个值写进配置。缺省 `zh`——看不出语言时给一个确定的值，
+     * 比留空让下游猜要好。
+     */
+    lang: normalizeLang(config.lang),
     /**
      * 声音通知：任务结束时有声提示，与界面闪动、群机器人都独立。
      *

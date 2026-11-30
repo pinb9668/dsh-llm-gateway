@@ -55,6 +55,23 @@ window.__ModuleLoader__.load({
     const DEFAULT_COLOR = '#22c55e'
 
     /**
+     * 与 Host 侧 src/notify/i18n.js 的 normalizeLang 同构。
+     *
+     * 客户端与 Host 是两个隔离的模块环境，client.js 不能 import Host 的
+     * 文件（它走的是浏览器模块表）。这两份实现必须保持一致，否则会出现
+     * 「界面是中文、通知是英文」这种对不上的情况。
+     *
+     * 规则：认语言主标签；不是 zh/en 就回落 en（与 DSH 的 fallback 一致）。
+     */
+    const SUPPORTED_LANGS = ['zh', 'en']
+    function normalizeLang(raw) {
+      const value = typeof raw === 'string' ? raw.trim().toLowerCase() : ''
+      if (value === '') return 'zh'
+      const primary = value.split(/[-_]/)[0]
+      return SUPPORTED_LANGS.includes(primary) ? primary : 'en'
+    }
+
+    /**
      * 结局的取值与中文名。
      *
      * key 必须与 Host 侧 `src/notify/config.js` 的 REASON_CHOICES 一致——
@@ -1488,9 +1505,54 @@ window.__ModuleLoader__.load({
      */
     const flashStore = createFlashStore()
 
+    /** 上一次同步给 Host 的语言，避免重复写盘。 */
+    let lastSyncedLang = null
+
     function apply(ctx) {
       const t = ctx.locale.bind(NS)
       ctx.effect(() => ctx.locale.register(NS, { zh: DICT.zh, en: DICT.en }), 'llm-gateway: dictionaries')
+
+      /**
+       * 把当前界面语言同步给 Host。
+       *
+       * 通知正文由 Host 侧渲染，而语言偏好只存在浏览器侧——Host 的
+       * `settings` 服务里没有这一项。所以只能由这里把语言写进配置。
+       *
+       * 两个细节：
+       *   · 只写 `zh` / `en` 这两种我们真正翻译过的语言，其它一律写 `en`
+       *     （与 DSH 自己的 fallback 链一致），不让配置文件里出现我们
+       *     无法渲染的语言值；
+       *   · 只在**值真的变了**时才写。语言切换是低频事件，但订阅会在每次
+       *     dictionary 注册时也触发，不加这层判断就会反复写盘。
+       */
+      ctx.effect(() => {
+        const sync = (locale) => {
+          const active = typeof locale === 'string' ? locale : locale?.active
+          const lang = normalizeLang(active)
+          if (lastSyncedLang === lang) return
+          lastSyncedLang = lang
+          // fire-and-forget：语言同步失败不该影响任何界面功能。
+          void callApi('/settings', {
+            method: 'POST',
+            body: JSON.stringify({ path: ['lang'], value: lang }),
+          }).catch(() => {})
+        }
+        try {
+          sync(ctx.locale.getLocale())
+        } catch {
+          /* 拿不到就等下一次变化 */
+        }
+        const unsubscribe = ctx.locale.subscribe?.(() => {
+          try {
+            sync(ctx.locale.getLocale())
+          } catch {
+            /* 忽略 */
+          }
+        })
+        return () => {
+          try { unsubscribe?.() } catch { /* 已注销 */ }
+        }
+      }, 'llm-gateway: locale sync')
 
       // 事件流只开一条，跟着插件的生命周期开合。声音与闪动共用它，
       // 但各自处理自己的事件名。

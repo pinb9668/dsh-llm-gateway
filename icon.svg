@@ -1,8 +1,17 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="DSH LLM gateway">
-  <rect width="64" height="64" rx="16" fill="#0b1f33"/>
-  <path d="M12 32h14M38 32h14" stroke="#41d4a8" stroke-width="4" stroke-linecap="round"/>
-  <rect x="24" y="18" width="16" height="28" rx="5" fill="none" stroke="#41d4a8" stroke-width="4"/>
-  <circle cx="32" cy="26" r="2.5" fill="#41d4a8"/>
-  <circle cx="32" cy="38" r="2.5" fill="#41d4a8"/>
-  <path d="M12 20h9M12 44h9M43 20h9M43 44h9" stroke="#7aa7c7" stroke-width="3" stroke-linecap="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36" role="img" aria-label="LLM gateway">
+  <title>LLM gateway</title>
+  <!--
+    morgan9668 家族标识：一个圆角方框 + 左侧三条入线（「多个来源收进一个口」）。
+    两个插件共用这个骨架，靠右下角的角色符号区分：
+      网关   右下角是一个往右的箭头（输出）
+      通知   右下角是一个铃铛
+    共用的部分保证「看起来是同一家的」，差异部分保证「一眼能分清功能」。
+  -->
+  <g fill="none" stroke="#2f6feb" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="13.5" y="7.5" width="15" height="21" rx="4.5"/>
+    <path d="M6 11.5h4.5M6 18h4.5M6 24.5h4.5"/>
+  </g>
+  <!-- 输出箭头 -->
+  <path d="M18.5 18h5.2M21.4 15.6l2.4 2.4-2.4 2.4" fill="none" stroke="#12b886"
+        stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>
