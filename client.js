@@ -97,6 +97,8 @@ window.__ModuleLoader__.load({
         reasonBlocked: '被阻塞',
         reasonMaxTokens: '超长截断',
         reasonAborted: '被中止',
+        unitSeconds: '秒',
+        unitTimes: '次',
 
         // 内部通知
         inAppName: 'DSH 内部通知',
@@ -265,6 +267,8 @@ window.__ModuleLoader__.load({
         reasonBlocked: 'Blocked',
         reasonMaxTokens: 'Truncated',
         reasonAborted: 'Aborted',
+        unitSeconds: 's',
+        unitTimes: '×',
 
         inAppName: 'DSH in-app notification',
         inAppOn: 'On',
@@ -1372,14 +1376,19 @@ window.__ModuleLoader__.load({
       /**
        * 「通知会发两次」的警示条。
        *
-       * 一句话说清三件事：还有谁在发、后果、推荐怎么办。之前写成两段解释
-       * （含「各闪一次」和逐项操作指引），读起来像故障说明书；这件事实质上
-       * 只是一个建议，所以压成一行黄字，靠左侧竖条保住视觉重量。
+       * 一句话说清三件事：还有谁在发、后果、推荐怎么办。这件事实质上只是
+       * 一个建议，所以压成一行黄字，靠左侧竖条保住视觉重量。
        *
-       * 只在 DSH 会话那条触发源开着时出现——关掉它，这条建议就不再适用，
-       * 整条消失，用户能立刻确认自己解决了。
+       * **两个条件同时成立才显示**：
+       *   1. DSH 会话那条触发源开着（关掉它，这条建议就不再适用）；
+       *   2. Host 真的检测到同 profile 里装了 task-notify。
+       *
+       * 第 2 条是关键：没装却警告一个不存在的冲突，用户会去找一个根本不在
+       * 插件列表里的名字。Host 读 profile 的依赖声明得出这个事实，
+       * 客户端不自己猜。
        */
-      const duplicateWarning = sources.session !== false
+      const hasConflict = Array.isArray(status?.conflicts) && status.conflicts.length > 0
+      const duplicateWarning = sources.session !== false && hasConflict
         ? h(
             'div',
             { className: 'lg-warnbar' },

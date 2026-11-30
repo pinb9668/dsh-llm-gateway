@@ -76,7 +76,7 @@ const SAMPLE = {
       email: { enabled: false, host: '', port: 465, user: '', pass: '', to: '' },
     },
   },
-  status: { host: '127.0.0.1', port: 8392, listening: true, models: 70, auth: false },
+  status: { host: '127.0.0.1', port: 8392, listening: true, models: 70, auth: false, conflicts: ['@morgan9668/dsh-task-notify'] },
 };
 globalThis.fetch = async () => ({ ok: true, json: async () => SAMPLE });
 

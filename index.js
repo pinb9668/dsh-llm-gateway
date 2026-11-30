@@ -20,6 +20,7 @@ import { normalizeNotify, normalizeInApp } from './src/notify/config.js';
 import { reasonKindOf } from './src/notify/render.js';
 import { createConfigStore } from './src/notify/store.js';
 import { starRepository } from './src/notify/star.js';
+import { installedConflicts } from './src/notify/peers.js';
 import { createStreamCollector, summarizeCollected, tapStream } from './src/notify/stream-tap.js';
 
 export const name = 'dsh-llm-gateway';
@@ -2374,6 +2375,15 @@ export function apply(ctx, rawConfig) {
   };
 
   /** 网关自身的只读状态：设置页顶部那一行用它，用户据此确认网关在工作。 */
+  /**
+   * 当前 profile 的根目录。
+   *
+   * DSH 在 profile 启动时把它注入环境变量；没有 profile 的裸启动下为空，
+   * 此时「装了哪些插件」无从判断，冲突检测返回空数组——宁可不警告，
+   * 也不误报一个不存在的冲突。
+   */
+  const profileDir = process.env.DSH_PROFILE_DIR ?? '';
+
   const gatewayStatus = () => ({
     host: config.host,
     port: config.port,
@@ -2382,6 +2392,13 @@ export function apply(ctx, rawConfig) {
     // 认证开着时不说密钥内容，只说「开了」——设置页在浏览器里，
     // 把密钥回显出去等于把它写进 DOM 和截图。
     auth: apiKey !== '',
+    /**
+     * 与本插件重复通知、且确实装在同一 profile 里的插件。
+     *
+     * 设置页只在它非空时显示「通知会发两次」的警示条。没装却警告，
+     * 用户会去找一个根本不在列表里的插件。
+     */
+    conflicts: installedConflicts(profileDir),
   });
 
   ctx.inject?.(['webServer'], (scoped) => {

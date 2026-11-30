@@ -140,7 +140,7 @@ const sampleSettings = {
       wechat: { enabled: false, serverchanSendKey: '', wxpusherAppToken: '' },
     },
   },
-  status: { host: '127.0.0.1', port: 8392, listening: true, models: 70, auth: false },
+  status: { host: '127.0.0.1', port: 8392, listening: true, models: 70, auth: false, conflicts: ['@morgan9668/dsh-task-notify'] },
 };
 globalThis.fetch = async () => ({ ok: true, json: async () => sampleSettings });
 
@@ -329,6 +329,28 @@ assert.ok(sourceText.includes("className: 'lg-btn-ghost', onClick: runSoundTest"
     assert.ok(m, `中文词表缺少 ${key}`);
     assert.equal(m[1], zh, `${key} 的中文值不对：${m[1]}`);
   }
+}
+
+/**
+ * 11) 没有装 task-notify 时，那条黄警示条必须消失。
+ *
+ * 警告一个不存在的冲突比不警告更糟：用户会去插件列表里找一个根本没有的
+ * 名字。Host 通过读 profile 的依赖声明给出 `status.conflicts`，这里验证
+ * 客户端确实按它决定显示与否。
+ */
+{
+  sampleSettings.status.conflicts = [];
+  hookIndex = 0;
+  const cleanTree = SettingsPage(instanceProps);
+  const cleanText = textOf(cleanTree);
+  assert.ok(
+    !cleanText.includes('通知会发两次'),
+    `没装 task-notify 时不该出现警示条：${cleanText.slice(0, 200)}`,
+  );
+  // 触发源那两块本身还在，只是没有警告。
+  assert.ok(cleanText.includes('触发源'), '触发源卡片应当保留');
+  // 恢复，避免影响后续渲染。
+  sampleSettings.status.conflicts = ['@morgan9668/dsh-task-notify'];
 }
 
 console.log('✓ 已加载状态的整页渲染通过：警示条、三态徽标、结局勾选、总开关降权、实验标签都到位');
