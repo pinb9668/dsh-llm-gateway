@@ -23,10 +23,30 @@ const MAX_CAPTURED_TEXT = 8000;
 
 export function createStreamCollector() {
   const seenToolIds = new Set();
+  /** 已经按 id 记过名字的调用，避免 delta 与 block-end 重复记。 */
+  const namedToolIds = new Set();
   const collector = {
     text: '',
     reasoning: '',
     toolCalls: 0,
+    /**
+     * 本请求用到的工具名（按出现顺序，可能重复）。
+     *
+     * 只报「17 次」对读者没有信息量：不知道自己这次跑了什么、也看不出
+     * 是不是卡在某个工具上。dsh-task-notify 报的是
+     * 「🔧 工具调用 58 次（bash×55、job_output×2、plugin_manager×1）」，
+     * 这个形状更有用，两边应当一致。
+     */
+    toolNames: [],
+    /**
+     * 本请求用到技能的声明名。
+     *
+     * 网关这条链路没有 DSH 的 `tool/call` 事件，只有流式 chunk，所以技能名
+     * 只能从 `skill` 工具调用的 `arguments` 里取——和会话侧
+     * `skillNames()` 读的是同一份事实，只是来源不同。
+     * 参数写坏就跳过那一条，不猜名字。
+     */
+    skillNames: [],
     usage: undefined,
     finish: undefined,
     /** 上游把失败当 chunk 抛出时记在这里（Responses 路径有这种形态）。 */
@@ -53,7 +73,11 @@ export function createStreamCollector() {
             if (!seenToolIds.has(key)) {
               seenToolIds.add(key);
               this.toolCalls += 1;
+              // 名字可能在这条增量里，也可能在后面的 block-end 里补上。
+              if (typeof chunk.name === 'string' && chunk.name !== '') this.toolNames.push(chunk.name);
             }
+          } else if (typeof chunk.name === 'string' && chunk.name !== '') {
+            this.toolNames.push(chunk.name);
           }
           break;
         case 'block-end':
@@ -62,6 +86,28 @@ export function createStreamCollector() {
             if (!seenToolIds.has(key)) {
               seenToolIds.add(key);
               this.toolCalls += 1;
+            }
+            // `tool-call-delta` 常常不带名字，完整名字在这里才齐。
+            // 用 id 去重：同一个调用的 delta 与 block-end 都带 name 时不能记两次。
+            if (chunk.block.name === 'skill' && typeof chunk.block.arguments === 'string') {
+              try {
+                const parsed = JSON.parse(chunk.block.arguments);
+                const name = parsed?.name;
+                if (typeof name === 'string' && name.trim() !== '' && !this.skillNames.includes(name.trim())) {
+                  this.skillNames.push(name.trim());
+                }
+              } catch {
+                /* 参数截断或写坏：跳过，不猜 */
+              }
+            }
+            if (typeof chunk.block.name === 'string' && chunk.block.name !== '') {
+              if (!namedToolIds.has(key)) {
+                namedToolIds.add(key);
+                // 若 delta 阶段已经记过同名项，先按名字抵消，避免重复。
+                const dup = this.toolNames.indexOf(chunk.block.name);
+                if (dup >= 0) this.toolNames.splice(dup, 1);
+                this.toolNames.push(chunk.block.name);
+              }
             }
           }
           break;
@@ -107,6 +153,8 @@ export function summarizeCollected(collector, usageToOpenAI) {
   return {
     text: collector.text,
     toolCalls: collector.toolCalls,
+    toolNames: [...collector.toolNames],
+    skillNames: [...collector.skillNames],
     usage: usageFromWire(wire),
     finish: collector.finish,
     failure: collector.failure,

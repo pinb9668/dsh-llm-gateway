@@ -189,6 +189,9 @@ export function createNotifier({ readConfig, log, hub }) {
       requestCount: task.requests,
       reply: task.reply,
       toolCallCount: task.toolCallCount,
+      toolNames: task.toolNames,
+      skills: task.skillNames,
+      showPlugins: config.showPlugins,
       usage: task.usage,
       maxExcerptChars: config.maxExcerptChars,
       failureMessage: task.failureMessage,
@@ -222,6 +225,9 @@ export function createNotifier({ readConfig, log, hub }) {
           usage: undefined,
           reply: '',
           toolCallCount: 0,
+          /** 本任务跨请求累计用到的工具名（含重复，渲染时再汇总）。 */
+          toolNames: [],
+          skillNames: [],
           reasonKind: 'completed',
           /**
            * 最后一个步骤是不是工具调用步。
@@ -262,6 +268,16 @@ export function createNotifier({ readConfig, log, hub }) {
       }
       if (typeof info?.reply === 'string' && info.reply.trim() !== '') pending.reply = info.reply;
       if (Number.isFinite(info?.toolCallCount)) pending.toolCallCount += info.toolCallCount;
+      if (Array.isArray(info?.toolNames) && info.toolNames.length > 0) {
+        pending.toolNames.push(...info.toolNames.filter(n => typeof n === 'string' && n !== ''));
+      }
+      if (Array.isArray(info?.skillNames) && info.skillNames.length > 0) {
+        for (const name of info.skillNames) {
+          if (typeof name === 'string' && name !== '' && !pending.skillNames.includes(name)) {
+            pending.skillNames.push(name);
+          }
+        }
+      }
 
       // 结局以最后一步为准；但一个中间步成功不该把前面看到的失败抹掉。
       const kind = typeof info?.reasonKind === 'string' && info.reasonKind !== ''

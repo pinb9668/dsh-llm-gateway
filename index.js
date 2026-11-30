@@ -2115,10 +2115,50 @@ export function apply(ctx, rawConfig) {
           : summarizeCollected(collected, usageToOpenAI).usage,
         reply: typeof collected?.text === 'string' ? collected.text : '',
         toolCallCount: fromCollectStream ? collected.toolCalls.length : (collected?.toolCalls ?? 0),
+        /**
+         * 工具名明细。
+         *
+         * 两条路径的形状不同：`collectStream` 的 `toolCalls` 是
+         * `[{ id, function: { name, arguments } }]`；`stream-tap` 的
+         * `summarizeCollected` 直接给 `toolNames: string[]`。
+         * 这里统一成 `string[]`，渲染层不必知道来源。
+         */
+        toolNames: fromCollectStream
+          ? collected.toolCalls.map(c => c?.function?.name).filter(n => typeof n === 'string' && n !== '')
+          : (Array.isArray(collected?.toolNames) ? collected.toolNames : []),
+        skillNames: fromCollectStream
+          ? skillNamesFromToolCalls(collected.toolCalls)
+          : (Array.isArray(collected?.skillNames) ? collected.skillNames : []),
       });
     } catch (error) {
       log(`记录网关通知失败：${error?.message ?? error}`);
     }
+  }
+
+  /**
+   * 从 `collectStream` 的 toolCalls 里取技能声明名。
+   *
+   * 与会话侧 `skillNames()` 读同一份事实（`skill` 工具 arguments 里的
+   * `name`），只是数据源不同：那边是会话事件，这里是流式 chunk 装配出的
+   * tool call。
+   */
+  function skillNamesFromToolCalls(toolCalls) {
+    const names = [];
+    for (const call of toolCalls ?? []) {
+      if (call?.function?.name !== 'skill') continue;
+      const raw = call?.function?.arguments;
+      if (typeof raw !== 'string' || raw.trim() === '') continue;
+      try {
+        const parsed = JSON.parse(raw);
+        const name = parsed?.name;
+        if (typeof name === 'string' && name.trim() !== '' && !names.includes(name.trim())) {
+          names.push(name.trim());
+        }
+      } catch {
+        /* 参数写坏或截断：跳过，不猜 */
+      }
+    }
+    return names;
   }
 
   /** 把 OpenAI 形状的 usage（非流式路径的产物）收成渲染层形状。 */

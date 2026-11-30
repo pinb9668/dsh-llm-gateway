@@ -375,6 +375,24 @@ export function usageFromWire(usage) {
 }
 
 /**
+ * 把工具名列表汇总成「bash×55、job_output×2」这种形状。
+ *
+ * 按首次出现顺序排列，而不是按次数排序：读者想知道的是「这次跑了什么」，
+ * 顺序能反映执行过程；按次数排会把一次性的收尾工具挤到后面。
+ */
+export function summarizeToolNames(names) {
+  if (!Array.isArray(names) || names.length === 0) return '';
+  const counts = new Map();
+  for (const name of names) {
+    if (typeof name !== 'string' || name === '') continue;
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  return [...counts.entries()]
+    .map(([name, count]) => (count > 1 ? `${name}×${count}` : name))
+    .join('、');
+}
+
+/**
  * 渲染一条网关请求的通知。
  *
  * 标题带客户端与模型：同一个群聊里可能同时有 Codex、一个脚本和别人的 SDK，
@@ -390,11 +408,13 @@ export function renderGatewayNotification(input) {
     requestCount = 1,
     reply = '',
     toolCallCount = 0,
+    toolNames,
     skills,
     plugins,
     usage,
     maxExcerptChars = 400,
     failureMessage = '',
+    showPlugins = false,
     lang = 'zh',
   } = input;
 
@@ -414,13 +434,23 @@ export function renderGatewayNotification(input) {
   }
   lines.push(...bodyLines({
     reply: clampExcerpt(reply, maxExcerptChars),
-    tools: toolCallCount > 0 ? { total: toolCallCount, top: '' } : undefined,
+    // 工具名优先用明细汇总；拿不到名字（老版本适配器不给 name）时退回纯计数，
+    // 仍然比什么都不显示有用。
+    tools: toolCallCount > 0
+      ? { total: toolCallCount, top: summarizeToolNames(toolNames) }
+      : undefined,
     skills,
     plugins,
-    // 网关这条链路是外部客户端直接调模型，不经过 skill 工具，也没有插件
-    // 工具的归属概念，所以这两行恒不出现——写「无」会让人以为本该有。
-    showSkills: false,
-    showPlugins: false,
+    /**
+     * 网关链路同样会用到 skill 与插件工具——Codex 通过网关调的就是同一批
+     * 注册工具。之前这里写死 false，理由是「外部客户端不经过 skill 工具」，
+     * 那个判断是错的：用户截图里 task-notify 那侧能看到「技能 无」，
+     * 网关这侧却整行不出现，看起来像两个插件行为不一致。
+     */
+    // 技能行恒开（数据来源可靠，没用到就写「无」）；
+    // 插件行按用户配置——工具名到插件的映射只能靠约定反推，默认关。
+    showSkills: true,
+    showPlugins: showPlugins === true,
     durationMs,
     usage,
     lang,

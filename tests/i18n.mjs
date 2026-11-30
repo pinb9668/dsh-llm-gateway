@@ -96,6 +96,53 @@ test('未知结局才补出原始 kind', () => {
   assert.ok(first.includes('weird-kind'), `未知结局应当带出原始 kind：${first}`);
 });
 
+test('网关通知有工具名明细（不是只报次数）', () => {
+  // 用户截图对比：task-notify 报「工具调用 58 次（bash×55、job_output×2…）」，
+  // 网关只报「工具调用 17 次」。读者要的是「跑了什么」，不是「跑了几次」。
+  const out = renderGatewayNotification({
+    reasonKind: 'completed',
+    durationMs: 1000,
+    toolCallCount: 5,
+    toolNames: ['bash', 'bash', 'bash', 'edit', 'job_output'],
+    usage: { available: true, inputTokens: 1, outputTokens: 1, totalTokens: 2, cachedReadTokens: 0 },
+    lang: 'zh',
+  }).body;
+  assert.ok(out.includes('bash×3'), `应汇总成 bash×3：${out}`);
+  assert.ok(out.includes('edit'), '一次性工具也要出现');
+  assert.ok(out.includes('job_output'), '只出现一次的工具不该被吞掉');
+});
+
+test('网关通知有技能行（与 task-notify 对齐）', () => {
+  const withSkill = renderGatewayNotification({
+    reasonKind: 'completed', durationMs: 1000, toolCallCount: 1,
+    toolNames: ['skill'], skills: ['dsh-doc'],
+    usage: { available: true, inputTokens: 1, outputTokens: 1, totalTokens: 2, cachedReadTokens: 0 },
+    lang: 'zh',
+  }).body;
+  assert.ok(withSkill.includes('🧩'), `应有技能行：${withSkill}`);
+  assert.ok(withSkill.includes('dsh-doc'));
+
+  // 没用技能时写「无」，而不是整行消失——两条链路要一致。
+  const noSkill = renderGatewayNotification({
+    reasonKind: 'completed', durationMs: 1000, toolCallCount: 1,
+    toolNames: ['bash'], skills: [],
+    usage: { available: true, inputTokens: 1, outputTokens: 1, totalTokens: 2, cachedReadTokens: 0 },
+    lang: 'zh',
+  }).body;
+  assert.ok(noSkill.includes('🧩'), '没用技能时也该有这一行');
+  assert.ok(noSkill.includes('无'));
+});
+
+test('网关通知的插件行按配置开关，默认不出现', () => {
+  const base = {
+    reasonKind: 'completed', durationMs: 1000, toolCallCount: 1, toolNames: ['web_search'],
+    usage: { available: true, inputTokens: 1, outputTokens: 1, totalTokens: 2, cachedReadTokens: 0 },
+    lang: 'zh',
+  };
+  assert.ok(!renderGatewayNotification(base).body.includes('📦'), '默认不该有插件行');
+  assert.ok(renderGatewayNotification({ ...base, showPlugins: true }).body.includes('📦'), '开了就该有');
+});
+
 test('缺省语言是中文（不传 lang 时行为不变）', () => {
   const withDefault = renderSessionNotification({ reasonKind: 'completed', durationMs: 1000, events, turn: 1 }).body;
   const explicitZh = renderSessionNotification({ reasonKind: 'completed', durationMs: 1000, events, turn: 1, lang: 'zh' }).body;
