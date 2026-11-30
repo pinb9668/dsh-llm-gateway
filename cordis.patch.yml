@@ -23,6 +23,11 @@
           sources:
             gateway: true
             session: true
+          # 通知里显示本次用到的技能（取自 skill 工具的参数，准确）。
+          showSkills: true
+          # 显示插件。DSH 不记录工具归属哪个插件，这里靠工具名反推，
+          # 可能漏报或报错，所以默认关。
+          showPlugins: false
           gateway:
             # 安静这么多秒算「任务结束」，把整段请求压成一条通知。
             # 0 = 每个请求都发。
