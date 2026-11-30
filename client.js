@@ -1345,7 +1345,7 @@ window.__ModuleLoader__.load({
           ],
         ),
         channelBlock(
-          '企业微信',
+          '企业微信（实验功能）',
           'wecom',
           wecom,
           Boolean(wecom.enabled && wecom.webhook),
@@ -1353,7 +1353,7 @@ window.__ModuleLoader__.load({
           [['webhook', 'Webhook 地址', 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...']],
         ),
         channelBlock(
-          '微信',
+          '微信（实验功能）',
           'wechat',
           wechat,
           Boolean(wechat.enabled && (wechat.serverchanSendKey || wechat.wxpusherAppToken)),
@@ -1365,7 +1365,7 @@ window.__ModuleLoader__.load({
         ),
 
         channelBlock(
-          'Telegram',
+          'Telegram（实验功能）',
           'telegram',
           telegram,
           Boolean(telegram.enabled && telegram.botToken && telegram.chatId),
@@ -1376,7 +1376,7 @@ window.__ModuleLoader__.load({
           ],
         ),
         channelBlock(
-          'Slack',
+          'Slack（实验功能）',
           'slack',
           slack,
           Boolean(slack.enabled && (slack.webhook || (slack.botToken && slack.channel))),
@@ -1388,7 +1388,7 @@ window.__ModuleLoader__.load({
           ],
         ),
         channelBlock(
-          'Discord',
+          'Discord（实验功能）',
           'discord',
           discord,
           Boolean(discord.enabled && discord.webhook),
@@ -1396,7 +1396,7 @@ window.__ModuleLoader__.load({
           [['webhook', 'Webhook 地址', 'https://discord.com/api/webhooks/...']],
         ),
         channelBlock(
-          'QQ 机器人',
+          'QQ 机器人（实验功能）',
           'qq',
           qq,
           Boolean(qq.enabled && qq.appId && qq.appSecret && (qq.openid || qq.groupOpenid)),
@@ -1409,7 +1409,7 @@ window.__ModuleLoader__.load({
           ],
         ),
         channelBlock(
-          '邮件（SMTP）',
+          '邮件（SMTP）（实验功能）',
           'email',
           email,
           Boolean(email.enabled && email.host && email.user && email.pass && email.to),

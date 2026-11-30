@@ -257,4 +257,12 @@ const offText = textOf(offTree);
 assert.ok(offText.includes('总开关已关'), '总开关关闭时必须如实这么说，不能还显示「2 / 2 已开」');
 assert.ok(String(offTree.props.className).includes('off'), '卡片应当挂上 off 类做降权');
 
-console.log('✓ 已加载状态的整页渲染通过：警示条、三态徽标、结局勾选、总开关降权都到位');
+// 7) 新增渠道的标题带「（实验功能）」，飞书/钉钉不带。
+for (const name of ['微信（实验功能）', '企业微信（实验功能）', 'Telegram（实验功能）',
+  'Slack（实验功能）', 'Discord（实验功能）', 'QQ 机器人（实验功能）', '邮件（SMTP）（实验功能）']) {
+  assert.ok(allText.includes(name), `渠道标题应为「${name}」`);
+}
+assert.ok(allText.includes('飞书') && !allText.includes('飞书（实验功能）'), '飞书不该带实验后缀');
+assert.ok(allText.includes('钉钉') && !allText.includes('钉钉（实验功能）'), '钉钉不该带实验后缀');
+
+console.log('✓ 已加载状态的整页渲染通过：警示条、三态徽标、结局勾选、总开关降权、实验标签都到位');
