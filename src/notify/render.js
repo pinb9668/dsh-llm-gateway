@@ -224,7 +224,7 @@ export function sessionTitle(events, fallback = 'DSH 任务') {
 }
 
 /** 正文里的三块内容：概要 / 耗时 / token。两个触发源共用。 */
-function bodyLines({ reply, tools, skills, plugins, durationMs, usage }) {
+function bodyLines({ reply, tools, skills, plugins, showSkills, showPlugins, durationMs, usage }) {
   const lines = [];
 
   /**
@@ -250,15 +250,22 @@ function bodyLines({ reply, tools, skills, plugins, durationMs, usage }) {
   if (tools !== undefined && tools.total > 0) {
     lines.push(`🔧 **工具调用** ${tools.total} 次${tools.top ? `（${tools.top}）` : ''}`);
   }
-  // 技能紧跟在工具调用下面：两者回答的是同一个问题——这次用了什么。
-  // 一个技能都没用就整行不出现，不写「无」这种占位。
-  if (Array.isArray(skills) && skills.length > 0) {
-    lines.push(`🧩 **技能** ${skills.join('、')}`);
+  /**
+   * 技能/插件这两行**只要功能开着就始终出现**，没用就写「无」。
+   *
+   * 之前是「没有就整行省略」，理由是少占地方。但省略会带来一个真实的困惑：
+   * 收到一条没有技能行的通知时，读者无法区分「这一轮确实没用技能」和
+   * 「这个插件根本不报技能」——两种情况的界面完全一样。写「无」是一次性的
+   * 一个词，却把这件事说清楚了。
+   *
+   * 开关关掉时仍然整行不出现：那是用户明确选择不要这个信息，不是「没有」。
+   */
+  if (showSkills === true) {
+    lines.push(`🧩 **技能** ${Array.isArray(skills) && skills.length > 0 ? skills.join('、') : '无'}`);
   }
   // 插件默认不显示：工具名到插件包的映射只能靠约定，猜错会被当真。
-  // 打开 showPlugins 才渲染，且只在真的匹配上时出现。
-  if (Array.isArray(plugins) && plugins.length > 0) {
-    lines.push(`📦 **插件** ${plugins.join('、')}`);
+  if (showPlugins === true) {
+    lines.push(`📦 **插件** ${Array.isArray(plugins) && plugins.length > 0 ? plugins.join('、') : '无'}`);
   }
 
   // 耗时不再单独占行：贴在 token 标题行右侧。
@@ -306,7 +313,7 @@ export function renderSessionNotification(input) {
 
   // 第一行就是结论徽标，紧接着正文——不留空行。
   const lines = [`**${statusBadge(reasonKind)}**　${reasonLabel(reasonKind)}`];
-  lines.push(...bodyLines({ reply, tools, skills, plugins, durationMs, usage }));
+  lines.push(...bodyLines({ reply, tools, skills, plugins, showSkills, showPlugins, durationMs, usage }));
 
   const titleLine = modelLabel ? `${title} · ${modelLabel}` : title;
   return { title: titleLine, body: lines.join('\n') };
@@ -375,6 +382,10 @@ export function renderGatewayNotification(input) {
     tools: toolCallCount > 0 ? { total: toolCallCount, top: '' } : undefined,
     skills,
     plugins,
+    // 网关这条链路是外部客户端直接调模型，不经过 skill 工具，也没有插件
+    // 工具的归属概念，所以这两行恒不出现——写「无」会让人以为本该有。
+    showSkills: false,
+    showPlugins: false,
     durationMs,
     usage,
   }));

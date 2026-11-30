@@ -280,7 +280,7 @@ test('技能名只从 skill 工具的参数里取，参数坏了就跳过', () =
   assert.deepEqual(skillNames(events, 1), ['dsh-doc', 'dsh-web-search-pro']);
 });
 
-test('技能行只在真的用到技能时出现，不用时不写占位', () => {
+test('技能行始终出现，没用技能时写「无」', () => {
   const withSkill = renderSessionNotification({
     reasonKind: 'completed', durationMs: 1000, turn: 1,
     events: [
@@ -294,7 +294,9 @@ test('技能行只在真的用到技能时出现，不用时不写占位', () =>
     reasonKind: 'completed', durationMs: 1000, turn: 1,
     events: [{ type: 'assistant/message', data: { turn: 1, message: { content: [{ type: 'text', text: 'x' }] } } }],
   });
-  assert.ok(!without.body.includes('技能'), '没用技能时不该出现这一行');
+  // 始终出现，没用就写「无」：否则读者分不清「这轮没用技能」和
+  // 「这个插件根本不报技能」——两种情况的界面完全一样。
+  assert.match(without.body, /🧩 \*\*技能\*\* 无/, '没用技能时应当显示「无」');
 });
 
 test('showSkills 关掉后技能行消失', () => {
@@ -324,6 +326,16 @@ test('插件映射默认不渲染，且绝不把内置工具错认成插件', ()
   const on = renderSessionNotification({ reasonKind: 'completed', durationMs: 1000, turn: 1, events, showPlugins: true });
   assert.match(on.body, /📦 \*\*插件\*\* dsh-web-search-pro/);
   assert.ok(!on.body.includes('bash、'), '内置工具不该进插件行');
+
+  // 打开开关但一个都没匹配上：写「无」，而不是整行消失。
+  const none = renderSessionNotification({
+    reasonKind: 'completed', durationMs: 1000, turn: 1, showPlugins: true,
+    events: [
+      { type: 'assistant/message', data: { turn: 1, message: { content: [{ type: 'text', text: 'x' }] } } },
+      { type: 'tool/call', data: { turn: 1, name: 'bash' } },
+    ],
+  });
+  assert.match(none.body, /📦 \*\*插件\*\* 无/, '开关开着但没匹配上时应当显示「无」');
 });
 
 test('网关通知带出客户端与模型，失败时带失败原因', () => {
