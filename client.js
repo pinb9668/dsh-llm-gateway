@@ -32,7 +32,7 @@ window.__ModuleLoader__.load({
       // dsh-task-notify 的「任务完成通知」，只写「DSH 大模型网关」的话，
       // 用户想「不再收到通知」时只会点那一页，在这里永远找不到开关。
       zh: {
-        nav: '网关与通知',
+        nav: '网关通知',
         title: '网关与通知',
         loading: '读取配置中…',
         retry: '重试',
@@ -206,7 +206,7 @@ window.__ModuleLoader__.load({
         phSmtpPass: '应用专用密码',
       },
       en: {
-        nav: 'Gateway & notifications',
+        nav: 'GatewayNotify',
         title: 'Gateway & notifications',
         loading: 'Loading configuration…',
         retry: 'Retry',
@@ -445,7 +445,16 @@ window.__ModuleLoader__.load({
      * key 必须与 Host 侧 `src/notify/config.js` 的 REASON_CHOICES 一致——
      * 那边的 REASON_CHOICES 只有 key，这里补上给人看的字。
      */
-    const REASON_LABELS = [
+    /**
+     * 结局列表：key 固定，**文案在渲染时才算**。
+     *
+     * 之前写成一个模块级常量数组，元素里直接调 `t(...)`——那是在插件加载时
+     * 求值一次，而那时翻译函数还没绑定语言（`apply` 之后才绑）。结果切到
+     * 英文时这几个勾选框仍是中文，而其它文案都变了，看起来像「漏翻了」。
+     *
+     * 改成函数：每次渲染现算，语言一变就跟着变。
+     */
+    const reasonLabels = () => [
       ['completed', t('reasonCompleted')],
       ['error', t('reasonError')],
       ['blocked', t('reasonBlocked')],
@@ -1453,7 +1462,7 @@ window.__ModuleLoader__.load({
           h(
             'div',
             { style: { display: 'flex', flexWrap: 'wrap', gap: '4px 18px' } },
-            ...REASON_LABELS.map(([key, label]) =>
+            ...reasonLabels().map(([key, label]) =>
               h(Toggle, {
                 key,
                 label,
@@ -1487,7 +1496,7 @@ window.__ModuleLoader__.load({
             value: settleSeconds,
             min: LIMITS.settle.min,
             max: LIMITS.settle.max,
-            unitText: '秒',
+            unitText: t('unitSeconds'),
             // 这一格最长的值是三位数（300），44px 足够；收窄是为了把
             // 右边那句说明留在同一行。默认 56px 是给「次数 / 时长」那种
             // 三列并排留的余量，用在这里只会把说明挤下去。
@@ -1564,7 +1573,7 @@ window.__ModuleLoader__.load({
             value: inAppFlashes,
             min: LIMITS.flashes.min,
             max: LIMITS.flashes.max,
-            unitText: '次',
+            unitText: t('unitTimes'),
             disabled: saving,
             onDraft: text => setInAppDraft(d => ({ ...d, flashes: Number(text) })),
             onCommit: value => {
@@ -1577,7 +1586,7 @@ window.__ModuleLoader__.load({
             value: inAppSeconds,
             min: LIMITS.seconds.min,
             max: LIMITS.seconds.max,
-            unitText: '秒',
+            unitText: t('unitSeconds'),
             disabled: saving,
             onDraft: text => setInAppDraft(d => ({ ...d, durationSeconds: Number(text) })),
             onCommit: value => {
@@ -1631,7 +1640,7 @@ window.__ModuleLoader__.load({
           ),
           h('p', { className: 'lg-hint' }, hint),
           h(Toggle, {
-            label: `启用${name}`,
+            label: t('enableChannel', { name }),
             checked: on,
             disabled: saving,
             onChange: value => setPath(['channels', kind, 'enabled'], value),

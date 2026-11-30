@@ -97,7 +97,27 @@ const textOf = (node) => {
 };
 const text = textOf(tree);
 
-const cjk = [...new Set((text.match(/[\u4e00-\u9fff]+/g) ?? []))];
+/**
+ * 只检查渲染出来的文本还不够：`Toggle` / `Field` 的 label 是组件 props，
+ * 文本提取器不会展开它们。红框里那排「完成 / 失败 / 被阻塞 / 超长截断 /
+ * 被中止」正是 Toggle 的 label——只查 text 会漏掉，那正是这个 bug。
+ *
+ * 所以再收集整棵树里所有字符串型 props 值，一起查。
+ */
+const propStrings = [];
+(function walkProps(node) {
+  if (node == null || typeof node !== 'object') return;
+  if (Array.isArray(node)) { node.forEach(walkProps); return }
+  for (const value of Object.values(node.props ?? {})) {
+    if (typeof value === 'string') propStrings.push(value);
+    else if (typeof value === 'object') walkProps(value);
+    else if (Array.isArray(value)) walkProps(value);
+  }
+  walkProps(node.props?.children);
+})(tree);
+const allStrings = propStrings.join(' ') + ' ' + text;
+
+const cjk = [...new Set((allStrings.match(/[\u4e00-\u9fff]+/g) ?? []))];
 if (cjk.length > 0) {
   console.error('英文界面里仍有中文：', cjk.join(' | '));
   process.exit(1);
