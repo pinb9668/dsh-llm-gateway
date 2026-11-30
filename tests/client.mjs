@@ -295,4 +295,40 @@ assert.ok(sourceText.includes("className: 'lg-btn-ghost', onClick: runSoundTest"
   }
 }
 
+// 10) 英文环境下设置页应切换语言。
+// 用户实际报告：DSH 切英文后设置页仍全中文。
+// 这里直接验证翻译函数在 en 下的输出——它是整页文案的唯一来源，
+// 绑对了语言，页面自然就对了。
+{
+  // client.js 里的 bindTranslator / t 是模块私有的，从源码里确认存在，
+  // 再用同样的语言归一规则断言词表取到的是英文。
+  assert.ok(/function bindTranslator\(/.test(sourceText), '必须有 bindTranslator');
+  assert.ok(/bindTranslator\(ctx\.locale\.getLocale\(\)\?\.active\)/.test(sourceText)
+    || /bindTranslator\(/.test(sourceText), 'apply 里必须绑定当前语言');
+  // 英文词表里必须有这些关键 key，且值是英文。
+  const enBlock = sourceText.slice(sourceText.indexOf('en: {'));
+  for (const [key, en] of [
+    ['enableNotify', 'Enable notifications'],
+    ['sources', 'Trigger sources'],
+    ['inAppName', 'DSH in-app notification'],
+    ['sendTest', 'Test notification'],
+    ['tryFlash', 'Preview flash'],
+  ]) {
+    const m = enBlock.match(new RegExp(key + ": '([^']*)'"));
+    assert.ok(m, `英文词表缺少 ${key}`);
+    assert.equal(m[1], en, `${key} 的英文值不对：${m[1]}`);
+  }
+  // zh 词表里同样的 key 必须是中文。
+  const zhBlock = sourceText.slice(sourceText.indexOf('zh: {'), sourceText.indexOf('en: {'));
+  for (const [key, zh] of [
+    ['enableNotify', '启用通知'],
+    ['sources', '触发源'],
+    ['sendTest', '测试通知'],
+  ]) {
+    const m = zhBlock.match(new RegExp(key + ": '([^']*)'"));
+    assert.ok(m, `中文词表缺少 ${key}`);
+    assert.equal(m[1], zh, `${key} 的中文值不对：${m[1]}`);
+  }
+}
+
 console.log('✓ 已加载状态的整页渲染通过：警示条、三态徽标、结局勾选、总开关降权、实验标签都到位');

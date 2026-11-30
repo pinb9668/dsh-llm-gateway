@@ -26,16 +26,384 @@ window.__ModuleLoader__.load({
 
     /** 与 Host 的 patch row id 一致。 */
     const NS = 'llm-gateway'
-    /** 同源 API 前缀，必须与 index.js 的路由一致。 */
-    const API = '/api/llm-gateway'
 
     const DICT = {
       // 导航名必须同时覆盖「网关」和「通知」：侧栏里紧挨着还有
       // dsh-task-notify 的「任务完成通知」，只写「DSH 大模型网关」的话，
       // 用户想「不再收到通知」时只会点那一页，在这里永远找不到开关。
-      zh: { nav: '网关与通知' },
-      en: { nav: 'Gateway & notifications' },
+      zh: {
+        nav: '网关与通知',
+        title: '网关与通知',
+        loading: '读取配置中…',
+        retry: '重试',
+        loadFailed: '读取配置失败：{message}',
+
+        // 网关状态条
+        statusUnknown: '网关状态未知',
+        listening: '监听中',
+        notListening: '未监听',
+        needsAuth: '需 Bearer 认证',
+        noAuth: '免认证（仅回环）',
+        modelsCount: '{count} 个模型',
+
+        // 副标题
+        subtitleGateway: '把 DSH 里已注册的模型用本机 OpenAI 兼容端点暴露给 Codex 等客户端。',
+        subtitleNotify: '下面配置任务结束后的通知：外部客户端通过网关跑完任务，以及本机 DSH 会话回合结束。',
+        globalOffHint: ' 总开关已关：以下设置暂不生效。',
+        noChannelHint: ' 当前没有可用渠道。',
+        readyCountHint: ' 当前 {count} 个渠道就绪。',
+
+        // 顶栏
+        enableNotify: '启用通知',
+        enableSound: '开启声音通知',
+        enableSoundTip: '任务结束时响一声提示音。默认关——声音比视觉打扰强得多，需要时再开',
+        showSkills: '显示技能',
+        showSkillsTip: '取自 skill 工具自己声明的名称，准确；没用技能时不显示',
+        showPlugins: '显示插件',
+        showPluginsTip: '默认关。DSH 的工具注册不记录归属插件，这里按工具名约定反推，插件改版换了工具名可能漏报或报错',
+        sending: '发送中…',
+        sendTest: '测试通知',
+
+        // Star 按钮
+        star: '★ 点个 star 吧',
+        starring: '★ 处理中…',
+        starTip: '用本机 GitHub 凭据给这个仓库点星，然后打开仓库页',
+        starAlready: '这个仓库你之前已经点过了，谢谢！',
+        starDone: '已用「{source}」点星，谢谢！',
+        starSourceLocal: '本机凭据',
+        starFailed: '点星失败',
+
+        // 触发源
+        sources: '触发源',
+        sourcesHint: '两条链路互相独立，共用下面的渠道配置。',
+        sourcesAllOn: '2 / 2 已开',
+        sourcesOff: '总开关已关',
+        dupWarning: '如果还安装了 task-notify 插件，通知会发两次，推荐关闭 task-notify 插件中的通知',
+        gatewayRequest: '网关请求结束',
+        gatewayRequestHint: '外部客户端（Codex / SDK / 脚本）打完任务时触发。',
+        sessionTurn: 'DSH 会话回合结束',
+        sessionTurnHint: '本机 agent 的回合结束时触发（含界面闪动）。',
+        reasons: '通知这些结局',
+        reasonsBadge: '{selected} / {total} 已选',
+        reasonsHint: '默认只报完成、失败、被阻塞。至少保留一项，否则永远不会通知。',
+        reasonsKeepOne: '至少要保留一个结局，否则永远不会通知。',
+        settleLabel: '网关静默窗口',
+        settleEvery: '每个请求都通知',
+        settleHint: '安静 {seconds} 秒算任务结束，整段压成一条（不影响会话通知）',
+
+        // 结局名
+        reasonCompleted: '完成',
+        reasonError: '失败',
+        reasonBlocked: '被阻塞',
+        reasonMaxTokens: '超长截断',
+        reasonAborted: '被中止',
+
+        // 内部通知
+        inAppName: 'DSH 内部通知',
+        inAppOn: '已开启',
+        inAppOff: '未开启',
+        inAppConfiguredOff: '已配置，但总开关关闭',
+        inAppHint: '网关请求或回合结束时整个程序背景闪动，与群机器人独立、无需 Webhook。',
+        inAppEnable: '启用 DSH 内部通知',
+        flashing: '闪动中…',
+        tryFlash: '闪一下试试',
+        playing: '播放中…',
+        trySound: '试听声音',
+        flashesLabel: '次数',
+        secondsLabel: '时长',
+        colorLabel: '颜色',
+        colorPicker: '点开取色器',
+        colorAria: '闪动颜色',
+        colorCodeAria: '闪动颜色色值',
+        flashSummary: '{seconds} 秒内 {flashes} 次，每次约 {period} 毫秒',
+        flashSent: '已发送，看屏幕',
+        soundTestFailed: '试听失败：{message}',
+        unknownReason: '未知原因',
+        soundSent: '已发送提示音；没听到的话先点一下页面（浏览器要一次交互才能出声）',
+        noViewer: '没有页面连着通知流（刷新页面后再试）',
+
+        // 通道卡片
+        ready: '已就绪',
+        missingWebhook: '缺少 Webhook',
+        notEnabled: '未启用',
+        enableChannel: '启用{name}',
+        needWechatCred: '还差凭据：Server酱 SendKey 或 WxPusher appToken 填一个才会发送。',
+        needWebhook: '还差 Webhook 地址：填好后才会发送。',
+        testing: '发送中…',
+        noChannelToSend: '没有可发送的渠道：上面至少勾选一个渠道并填好 Webhook / SendKey。',
+        testAllOk: '{count} 个渠道均发送成功',
+        testFailedItem: '{channel}：{detail}',
+        testFailed: '测试失败：{message}',
+
+        saving: '保存中…',
+        saveOk: '已保存，立即生效（网关不重启）',
+        savePartial: '已生效，但写入文件失败：{error}（重开 DSH 后会丢失）',
+        saveFailed: '保存失败：{message}',
+
+        // 实验标签
+        expSuffix: '（实验功能）',
+
+        // 渠道名
+        chFeishu: '飞书',
+        chDingtalk: '钉钉',
+        chWecom: '企业微信',
+        chWechat: '微信',
+        chTelegram: 'Telegram',
+        chSlack: 'Slack',
+        chDiscord: 'Discord',
+        chQq: 'QQ 机器人',
+        chEmail: '邮件（SMTP）',
+
+        // 渠道说明
+        hintFeishu: '群 → 设置 → 群机器人 → 添加 → 自定义机器人 → 复制 Webhook；开了签名校验就把密钥填上。',
+        hintDingtalk: '群 → 智能群助手 → 添加机器人 → 自定义 → 复制 Webhook。若安全设置选了「加签」，把密钥一并填上；选了「自定义关键词」则不用。',
+        hintWecom: '群 → 群机器人 → 添加机器人 → 创建 → 复制 Webhook 地址。',
+        hintWechat: '微信不开放第三方直接推送到个人号，需经服务号中转。个人主体无法自建服务号，所以用服务商通道：Server酱或 WxPusher。',
+        hintTelegram: '找 @BotFather 建机器人拿 token；chatId 可以是你的用户 id 或群 id（负数）。',
+        hintSlack: '两种方式二选一：Incoming Webhook 最简单；或填 Bot Token + Channel（如 C0123456789）。',
+        hintDiscord: '频道设置 → 整合 → Webhook → 新建 → 复制 URL。通知不会触发 @ 提醒。',
+        hintQq: '需在 QQ 开放平台注册机器人。目标二选一：单聊填 openid，群聊填 groupOpenid。',
+        hintEmail: '发件服务器 + 应用专用密码（多数邮箱需先在设置里开「SMTP 服务」并生成授权码，不要用登录密码）。',
+
+        // 字段标签
+        fWebhook: 'Webhook 地址',
+        fSecret: '签名密钥（可选）',
+        fSecretEmpty: '未开启签名校验则留空',
+        fSignSecret: '加签密钥（选了加签才填）',
+        fServerchan: 'Server酱 SendKey',
+        fWxpusher: '或 WxPusher appToken',
+        fBotToken: 'Bot Token',
+        fChatId: 'Chat ID',
+        fSlackWebhook: 'Incoming Webhook（方式一）',
+        fSlackToken: 'Bot Token（方式二）',
+        fChannelId: 'Channel id（配方式二）',
+        fAppId: 'AppID',
+        fAppSecret: 'AppSecret',
+        fOpenid: 'openid（单聊）',
+        fGroupOpenid: 'groupOpenid（群聊）',
+        fSmtpHost: 'SMTP 服务器',
+        fSmtpUser: '发件账号',
+        fSmtpPass: '授权码 / 密码',
+        fSmtpTo: '收件地址',
+
+        // 占位符
+        phWebhookFeishu: 'https://open.feishu.cn/open-apis/bot/v2/hook/...',
+        phWebhookDingtalk: 'https://oapi.dingtalk.com/robot/send?access_token=...',
+        phWebhookWecom: 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...',
+        phServerchan: 'SCT... 或 sctp...',
+        phWxpusher: 'AT_...',
+        phBotToken: '123456:ABC-DEF...',
+        phChatId: '你的用户 id 或 -1001234567890',
+        phSlackWebhook: 'https://hooks.slack.com/services/...',
+        phSlackToken: 'xoxb-...',
+        phChannelId: 'C0123456789',
+        phAppId: '102xxxxxx',
+        phAppSecret: '机器人密钥',
+        phOpenid: '留空则用群聊',
+        phGroupOpenid: '群会话 id',
+        phSmtpHost: 'smtp.qq.com',
+        phEmail: 'you@example.com',
+        phSmtpPass: '应用专用密码',
+      },
+      en: {
+        nav: 'Gateway & notifications',
+        title: 'Gateway & notifications',
+        loading: 'Loading configuration…',
+        retry: 'Retry',
+        loadFailed: 'Could not read configuration: {message}',
+
+        statusUnknown: 'Gateway status unknown',
+        listening: 'Listening',
+        notListening: 'Not listening',
+        needsAuth: 'Bearer auth required',
+        noAuth: 'no auth (loopback only)',
+        modelsCount: '{count} models',
+
+        subtitleGateway: 'Exposes every model registered in DSH through a local OpenAI-compatible endpoint for Codex and other clients.',
+        subtitleNotify: 'The notifications below fire when a task ends: an external client finishing through the gateway, or a local DSH session turn ending.',
+        globalOffHint: ' Master switch is off: the settings below are inactive.',
+        noChannelHint: ' No channel is ready.',
+        readyCountHint: ' {count} channels ready.',
+
+        enableNotify: 'Enable notifications',
+        enableSound: 'Play a sound',
+        enableSoundTip: 'Plays a chime when a task ends. Off by default — sound is far more intrusive than a visual cue.',
+        showSkills: 'Show skills',
+        showSkillsTip: 'Taken from the name each skill call declares, so it is accurate; hidden when no skill was used',
+        showPlugins: 'Show plugins',
+        showPluginsTip: 'Off by default. DSH does not record which plugin registered a tool, so this is inferred from tool names; a plugin rename can miss or misreport',
+        sending: 'Sending…',
+        sendTest: 'Test notification',
+
+        star: '★ Star this repo',
+        starring: '★ Working…',
+        starTip: 'Star this repository using this machine’s GitHub credentials, then open the repo page',
+        starAlready: 'You already starred this repository — thank you!',
+        starDone: 'Starred using “{source}” — thank you!',
+        starSourceLocal: 'local credentials',
+        starFailed: 'Could not star',
+
+        sources: 'Trigger sources',
+        sourcesHint: 'The two paths are independent and share the channels below.',
+        sourcesAllOn: '2 / 2 on',
+        sourcesOff: 'Master switch off',
+        dupWarning: 'If the task-notify plugin is also installed, every notification is sent twice; turning off notifications in task-notify is recommended',
+        gatewayRequest: 'Gateway request ended',
+        gatewayRequestHint: 'Fires when an external client (Codex / SDK / script) finishes a task.',
+        sessionTurn: 'DSH session turn ended',
+        sessionTurnHint: 'Fires when a local agent turn ends (including the on-screen flash).',
+        reasons: 'Notify for these outcomes',
+        reasonsBadge: '{selected} / {total} selected',
+        reasonsHint: 'Completed, failed and blocked are on by default. Keep at least one, or nothing is ever sent.',
+        reasonsKeepOne: 'Keep at least one outcome, or nothing will ever be sent.',
+        settleLabel: 'Gateway settle window',
+        settleEvery: 'Notify on every request',
+        settleHint: 'Quiet for {seconds}s counts as the task ending; the whole run becomes one message (does not affect session notifications)',
+
+        reasonCompleted: 'Completed',
+        reasonError: 'Failed',
+        reasonBlocked: 'Blocked',
+        reasonMaxTokens: 'Truncated',
+        reasonAborted: 'Aborted',
+
+        inAppName: 'DSH in-app notification',
+        inAppOn: 'On',
+        inAppOff: 'Off',
+        inAppConfiguredOff: 'Configured, master switch off',
+        inAppHint: 'Flashes the whole window when a gateway request or turn ends; independent of group bots and needs no webhook.',
+        inAppEnable: 'Enable in-app notification',
+        flashing: 'Flashing…',
+        tryFlash: 'Preview flash',
+        playing: 'Playing…',
+        trySound: 'Preview sound',
+        flashesLabel: 'Flashes',
+        secondsLabel: 'Duration',
+        colorLabel: 'Colour',
+        colorPicker: 'Open the colour picker',
+        colorAria: 'Flash colour',
+        colorCodeAria: 'Flash colour value',
+        flashSummary: '{flashes} flashes in {seconds}s, about {period} ms each',
+        flashSent: 'Sent — watch the screen',
+        soundTestFailed: 'Preview failed: {message}',
+        unknownReason: 'unknown reason',
+        soundSent: 'Chime sent. If you did not hear it, click the page once — browsers need one interaction before audio plays.',
+        noViewer: 'No page is connected to the notification stream (refresh and retry)',
+
+        ready: 'Ready',
+        missingWebhook: 'Webhook missing',
+        notEnabled: 'Not enabled',
+        enableChannel: 'Enable {name}',
+        needWechatCred: 'Missing credentials: fill in either the ServerChan SendKey or the WxPusher appToken.',
+        needWebhook: 'Missing webhook URL: fill it in to start sending.',
+        testing: 'Sending…',
+        noChannelToSend: 'No channel to send to: enable at least one above and fill in its webhook / SendKey.',
+        testAllOk: 'All {count} channels sent successfully',
+        testFailedItem: '{channel}: {detail}',
+        testFailed: 'Test failed: {message}',
+
+        saving: 'Saving…',
+        saveOk: 'Saved and applied immediately (the gateway does not restart)',
+        savePartial: 'Applied, but writing the file failed: {error} (it will be lost after restarting DSH)',
+        saveFailed: 'Save failed: {message}',
+
+        expSuffix: ' (experimental)',
+
+        chFeishu: 'Feishu',
+        chDingtalk: 'DingTalk',
+        chWecom: 'WeCom',
+        chWechat: 'WeChat',
+        chTelegram: 'Telegram',
+        chSlack: 'Slack',
+        chDiscord: 'Discord',
+        chQq: 'QQ bot',
+        chEmail: 'Email (SMTP)',
+
+        hintFeishu: 'Group → Settings → Group bots → Add → Custom bot → copy the webhook. Fill in the secret if signature verification is on.',
+        hintDingtalk: 'Group assistant → Add bot → Custom → copy the webhook. Add the secret if signing is enabled; not needed for keyword security.',
+        hintWecom: 'Group settings → Group bots → Add bot → Create → copy the webhook URL.',
+        hintWechat: 'WeChat does not allow third parties to push to personal accounts; a service account relay is required. Individuals cannot register one, so this uses a provider: ServerChan or WxPusher.',
+        hintTelegram: 'Create a bot with @BotFather to get a token; chatId is your user id or a group id (negative).',
+        hintSlack: 'Pick one: an Incoming Webhook is simplest, or fill in a Bot Token plus Channel (e.g. C0123456789).',
+        hintDiscord: 'Channel settings → Integrations → Webhooks → New → copy the URL. Notifications never trigger @ mentions.',
+        hintQq: 'Register a bot on the QQ open platform. Pick one target: openid for direct messages, groupOpenid for groups.',
+        hintEmail: 'Sender server plus an app-specific password (most providers require enabling SMTP and generating an auth code; do not use your login password).',
+
+        fWebhook: 'Webhook URL',
+        fSecret: 'Signing secret (optional)',
+        fSecretEmpty: 'Leave empty if signature verification is off',
+        fSignSecret: 'Signing secret (only with signing enabled)',
+        fServerchan: 'ServerChan SendKey',
+        fWxpusher: 'or WxPusher appToken',
+        fBotToken: 'Bot Token',
+        fChatId: 'Chat ID',
+        fSlackWebhook: 'Incoming Webhook (option 1)',
+        fSlackToken: 'Bot Token (option 2)',
+        fChannelId: 'Channel id (with option 2)',
+        fAppId: 'AppID',
+        fAppSecret: 'AppSecret',
+        fOpenid: 'openid (direct message)',
+        fGroupOpenid: 'groupOpenid (group)',
+        fSmtpHost: 'SMTP server',
+        fSmtpUser: 'Sender account',
+        fSmtpPass: 'Auth code / password',
+        fSmtpTo: 'Recipient',
+
+        phWebhookFeishu: 'https://open.feishu.cn/open-apis/bot/v2/hook/...',
+        phWebhookDingtalk: 'https://oapi.dingtalk.com/robot/send?access_token=...',
+        phWebhookWecom: 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...',
+        phServerchan: 'SCT... or sctp...',
+        phWxpusher: 'AT_...',
+        phBotToken: '123456:ABC-DEF...',
+        phChatId: 'your user id or -1001234567890',
+        phSlackWebhook: 'https://hooks.slack.com/services/...',
+        phSlackToken: 'xoxb-...',
+        phChannelId: 'C0123456789',
+        phAppId: '102xxxxxx',
+        phAppSecret: 'bot secret',
+        phOpenid: 'leave empty to use the group',
+        phGroupOpenid: 'group session id',
+        phSmtpHost: 'smtp.qq.com',
+        phEmail: 'you@example.com',
+        phSmtpPass: 'app-specific password',
+      },
     }
+
+    /**
+     * 当前的翻译函数。
+     *
+     * 挂成模块级变量、由 `apply()` 在语言变化时重新绑定，而不是每个组件
+     * 各拿一份：`Toggle`/`Field`/`NumberField`/`ColorField` 都是从
+     * SettingsPage 里调用的纯展示组件，一层层传 `t` 只会让签名噪声变大，
+     * 而且漏传一处就是一处硬编码。
+     *
+     * 初始值给个直通实现，保证在 apply 之前渲染也不会炸（比如测试）。
+     */
+    let t = (key, vars) => {
+      const dict = DICT.zh
+      const template = dict[key] ?? key
+      return String(template).replace(/\{(\w+)\}/g, (whole, name) =>
+        vars?.[name] === undefined ? whole : String(vars[name]))
+    }
+
+    /**
+     * 从当前语言快照里挑一份词表，并重绑 `t`。
+     *
+     * DSH 的 locale id 可能是 `zh-CN` / `en-US`，也可能不是我们翻译过的，
+     * 所以统一过一遍 normalizeLang。
+     */
+    function bindTranslator(active) {
+      const lang = normalizeLang(active)
+      const dict = DICT[lang] ?? DICT.en
+      t = (key, vars) => {
+        const template = dict[key] ?? key
+        return String(template).replace(/\{(\w+)\}/g, (whole, name) =>
+          vars?.[name] === undefined ? whole : String(vars[name]))
+      }
+    }
+    /** 同源 API 前缀，必须与 index.js 的路由一致。 */
+    const API = '/api/llm-gateway'
+
+
 
     /**
      * 闪动的透明度峰值。
@@ -78,11 +446,11 @@ window.__ModuleLoader__.load({
      * 那边的 REASON_CHOICES 只有 key，这里补上给人看的字。
      */
     const REASON_LABELS = [
-      ['completed', '完成'],
-      ['error', '失败'],
-      ['blocked', '被阻塞'],
-      ['max-tokens', '超长截断'],
-      ['aborted', '被中止'],
+      ['completed', t('reasonCompleted')],
+      ['error', t('reasonError')],
+      ['blocked', t('reasonBlocked')],
+      ['max-tokens', t('reasonMaxTokens')],
+      ['aborted', t('reasonAborted')],
     ]
 
     /**
@@ -693,15 +1061,15 @@ window.__ModuleLoader__.load({
       return h(
         'div',
         { className: 'lg-seg' },
-        h('span', { className: 'lg-label' }, '颜色'),
+        h('span', { className: 'lg-label' }, t('colorLabel')),
         h(
           'label',
-          { className: 'lg-swatch', title: '点开取色器' },
+          { className: 'lg-swatch', title: t('colorPicker') },
           h('input', {
             type: 'color',
             value: toHexForPicker(shown),
             disabled,
-            'aria-label': '闪动颜色',
+            'aria-label': t('colorAria'),
             onChange: event => commit(event.target.value),
           }),
         ),
@@ -711,7 +1079,7 @@ window.__ModuleLoader__.load({
           disabled,
           spellCheck: false,
           placeholder: '#22c55e',
-          'aria-label': '闪动颜色色值',
+          'aria-label': t('colorCodeAria'),
           'aria-invalid': valid ? undefined : 'true',
           // 认不出时描红边框：一行里没地方放错误文案，边框是最省的提示。
           style: valid ? undefined : { borderColor: 'var(--dsw-alias-state-error-primary, #d64545)' },
@@ -744,7 +1112,14 @@ window.__ModuleLoader__.load({
        */
       const [saveMsg, setSaveMsg] = useState({ kind: '', text: '' })
       const [testing, setTesting] = useState(false)
-      const [testMsg, setTestMsg] = useState('')
+      /**
+       * 测试结果用 {kind, text} 而不是纯字符串。
+       *
+       * 旧写法靠 `testMsg.includes('成功')` 判颜色——本地化之后英文回执里
+       * 不含「成功」两个字，成功也会被染成红色。颜色必须由状态决定，
+       * 不能由文案内容决定。
+       */
+      const [testMsg, setTestMsg] = useState({ kind: '', text: '' })
       const [previewing, setPreviewing] = useState(false)
       const [previewMsg, setPreviewMsg] = useState('')
       const [soundTesting, setSoundTesting] = useState(false)
@@ -768,7 +1143,7 @@ window.__ModuleLoader__.load({
           setStatus(data.status ?? null)
           setError('')
         } catch (e) {
-          setError(`读取配置失败：${e.message}`)
+          setError(t('loadFailed', { message: e.message }))
         }
       }, [])
 
@@ -779,7 +1154,7 @@ window.__ModuleLoader__.load({
       /** 按 path 写一个字段，服务端返回新配置与网关状态。 */
       const setPath = useCallback(async (path, value) => {
         setSaving(true)
-        setSaveMsg({ kind: 'warn', text: '保存中…' })
+        setSaveMsg({ kind: 'warn', text: t('saving') })
         try {
           const data = await callApi('/settings', {
             method: 'POST',
@@ -788,10 +1163,10 @@ window.__ModuleLoader__.load({
           if (data.settings !== undefined) setSettings(data.settings)
           if (data.status !== undefined) setStatus(data.status)
           setSaveMsg(data.saved === false
-            ? { kind: 'warn', text: `已生效，但写入文件失败：${data.error ?? '未知原因'}（重开 DSH 后会丢失）` }
-            : { kind: 'ok', text: '已保存，立即生效（网关不重启）' })
+            ? { kind: 'warn', text: t('savePartial', { error: data.error ?? t('unknownReason') }) }
+            : { kind: 'ok', text: t('saveOk') })
         } catch (e) {
-          setSaveMsg({ kind: 'bad', text: `保存失败：${e.message}` })
+          setSaveMsg({ kind: 'bad', text: t('saveFailed', { message: e.message }) })
         } finally {
           setSaving(false)
         }
@@ -799,22 +1174,22 @@ window.__ModuleLoader__.load({
 
       const runTest = useCallback(async () => {
         setTesting(true)
-        setTestMsg('')
+        setTestMsg({ kind: '', text: '' })
         try {
           const data = await callApi('/test', { method: 'POST' })
           const list = Array.isArray(data.results) ? data.results : []
           if (list.length === 0) {
             // 用户刚「启用」了一个渠道却没填地址时最容易撞到这里，
             // 所以要告诉他下一步做什么，而不是只说「没有」。
-            setTestMsg('没有可发送的渠道：上面至少勾选一个渠道并填好 Webhook / SendKey。')
+            setTestMsg(t('noChannelToSend'))
           } else {
             const failed = list.filter(entry => !entry.ok)
             setTestMsg(failed.length === 0
               ? `${list.length} 个渠道均发送成功`
-              : failed.map(entry => `${entry.channel}：${entry.detail ?? '失败'}`).join('；'))
+              : failed.map(entry => `${entry.channel}：${entry.detail ?? t('reasonError')}`).join('；'))
           }
         } catch (e) {
-          setTestMsg(`测试失败：${e.message}`)
+          setTestMsg({ kind: 'bad', text: t('testFailed', { message: e.message }) })
         } finally {
           setTesting(false)
         }
@@ -836,7 +1211,7 @@ window.__ModuleLoader__.load({
             method: 'POST',
             body: JSON.stringify({ inApp: { ...(settings?.inApp ?? {}), ...inAppDraft } }),
           })
-          setPreviewMsg(data?.viewers > 0 ? '已发送，看屏幕' : '没有页面连着通知流（刷新页面后再试）')
+          setPreviewMsg(data?.viewers > 0 ? t('flashSent') : t('noViewer'))
         } catch (e) {
           setPreviewMsg(`预览失败：${e.message}`)
         } finally {
@@ -867,9 +1242,9 @@ window.__ModuleLoader__.load({
         setStarMsg('')
         try {
           const data = await callApi('/star', { method: 'POST' })
-          if (data?.already) setStarMsg('这个仓库你之前已经点过了，谢谢！')
-          else if (data?.ok) setStarMsg(`已用「${data.source ?? '本机凭据'}」点星，谢谢！`)
-          else setStarMsg(data?.detail ?? '点星失败')
+          if (data?.already) setStarMsg(t('starAlready'))
+          else if (data?.ok) setStarMsg(t('starDone', { source: data.source ?? t('starSourceLocal') }))
+          else setStarMsg(data?.detail ?? t('starFailed'))
         } catch (e) {
           setStarMsg(`点星失败：${e.message}`)
         } finally {
@@ -892,13 +1267,13 @@ window.__ModuleLoader__.load({
             body: JSON.stringify({ sound: { volume: settings?.sound?.volume ?? 0.5 } }),
           })
           if (!data?.viewers) {
-            setSoundMsg('没有页面连着提示流（刷新页面后再试）')
+            setSoundMsg(t('noViewer'))
           } else {
             // 真正是否出声由页面决定：这里如实说「已发送」，并提示解锁条件。
-            setSoundMsg('已发送提示音；没听到的话先点一下页面（浏览器要一次交互才能出声）')
+            setSoundMsg(t('soundSent'))
           }
         } catch (e) {
-          setSoundMsg(`试听失败：${e.message}`)
+          setSoundMsg(t('soundTestFailed', { message: e.message }))
         } finally {
           setSoundTesting(false)
         }
@@ -909,12 +1284,12 @@ window.__ModuleLoader__.load({
         return h(
           'div',
           { className: 'lg-card' },
-          h('p', { className: 'lg-title' }, '网关与通知'),
+          h('p', { className: 'lg-title' }, t('title')),
           h('p', { className: 'lg-status lg-bad', role: 'alert' }, error),
           h(
             'button',
             { className: 'lg-btn-ghost', onClick: () => { setError(''); void load() } },
-            '重试',
+            t('retry'),
           ),
         )
       }
@@ -923,8 +1298,8 @@ window.__ModuleLoader__.load({
         return h(
           'div',
           { className: 'lg-card' },
-          h('p', { className: 'lg-title' }, '网关与通知'),
-          h('p', { className: 'lg-sub' }, '读取配置中…'),
+          h('p', { className: 'lg-title' }, t('title')),
+          h('p', { className: 'lg-sub' }, t('loading')),
         )
       }
 
@@ -978,10 +1353,10 @@ window.__ModuleLoader__.load({
           'span',
           null,
           status === null
-            ? '网关状态未知'
-            : `${listening ? '监听中' : '未监听'} ${status.host}:${status.port}`
-              + ` · ${status.models ?? 0} 个模型`
-              + ` · ${status.auth ? '需 Bearer 认证' : '免认证（仅回环）'}`,
+            ? t('statusUnknown')
+            : `${listening ? t('listening') : t('notListening')} ${status.host}:${status.port}`
+              + ` · ${t('modelsCount', { count: status.models ?? 0 })}`
+              + ` · ${status.auth ? t('needsAuth') : t('noAuth')}`,
         ),
       )
 
@@ -999,7 +1374,7 @@ window.__ModuleLoader__.load({
         ? h(
             'div',
             { className: 'lg-warnbar' },
-            '如果还安装了 task-notify 插件，通知会发两次，推荐关闭 task-notify 插件中的通知',
+            t('dupWarning'),
           )
         : null
 
@@ -1015,17 +1390,17 @@ window.__ModuleLoader__.load({
         h(
           'div',
           { className: 'lg-head' },
-          h('span', { className: 'lg-name' }, '触发源'),
+          h('span', { className: 'lg-name' }, t('sources')),
           // 说明并进标题行：它解释的是「这两个勾选彼此独立」，属于标题的
           // 一部分；单独占一行会把卡片撑高，还让下面的警示条看起来像
           // 这句话的补充。窄侧栏放不下时整行折行，交给 flex-wrap。
-          h('span', { className: 'lg-head-hint' }, '两条链路互相独立，共用下面的渠道配置。'),
+          h('span', { className: 'lg-head-hint' }, t('sourcesHint')),
           h(
             'span',
             { className: `lg-badge${globalOff ? '' : ' on'}` },
             globalOff
-              ? '总开关已关'
-              : `${(sources.gateway !== false) + (sources.session !== false)} / 2 已开`,
+              ? t('sourcesOff')
+              : t('sourcesAllOn'),
           ),
         ),
         duplicateWarning,
@@ -1036,7 +1411,7 @@ window.__ModuleLoader__.load({
             'div',
             { className: 'lg-source' },
             h(Toggle, {
-              label: '网关请求结束',
+              label: t('gatewayRequest'),
               checked: sources.gateway !== false,
               disabled: saving,
               onChange: value => setPath(['sources', 'gateway'], value),
@@ -1044,14 +1419,14 @@ window.__ModuleLoader__.load({
             h(
               'p',
               { className: 'lg-hint', style: { margin: '2px 0 0 22px' } },
-              '外部客户端（Codex / SDK / 脚本）打完任务时触发。',
+              t('gatewayRequestHint'),
             ),
           ),
           h(
             'div',
             { className: 'lg-source' },
             h(Toggle, {
-              label: 'DSH 会话回合结束',
+              label: t('sessionTurn'),
               checked: sources.session !== false,
               disabled: saving,
               onChange: value => setPath(['sources', 'session'], value),
@@ -1059,7 +1434,7 @@ window.__ModuleLoader__.load({
             h(
               'p',
               { className: 'lg-hint', style: { margin: '2px 0 0 22px' } },
-              '本机 agent 的回合结束时触发（含界面闪动）。',
+              t('sessionTurnHint'),
             ),
           ),
         ),
@@ -1074,7 +1449,7 @@ window.__ModuleLoader__.load({
         h(
           'div',
           { style: { marginTop: 12 } },
-          h('span', { className: 'lg-label', style: { display: 'block', marginBottom: 4, fontSize: 12, opacity: 0.72 } }, '通知这些结局'),
+          h('span', { className: 'lg-label', style: { display: 'block', marginBottom: 4, fontSize: 12, opacity: 0.72 } }, t('reasons')),
           h(
             'div',
             { style: { display: 'flex', flexWrap: 'wrap', gap: '4px 18px' } },
@@ -1092,7 +1467,7 @@ window.__ModuleLoader__.load({
                   // 一个都不留会让插件永远不通知，又不报错——比报错更难查。
                   // Host 侧空数组会回落成默认值，这里也挡住，并给出提示。
                   if (next.length === 0) {
-                    setSaveMsg({ kind: 'bad', text: '至少要保留一个结局，否则永远不会通知。' })
+                    setSaveMsg({ kind: 'bad', text: t('reasonsKeepOne') })
                     return
                   }
                   setPath(['reasons'], next)
@@ -1108,7 +1483,7 @@ window.__ModuleLoader__.load({
           'div',
           { className: 'lg-controls', style: { marginTop: 12, gap: '8px 6px' } },
           h(NumberField, {
-            label: '网关静默窗口',
+            label: t('settleLabel'),
             value: settleSeconds,
             min: LIMITS.settle.min,
             max: LIMITS.settle.max,
@@ -1124,8 +1499,8 @@ window.__ModuleLoader__.load({
             'span',
             { className: 'lg-inline-hint' },
             settleSeconds === 0
-              ? '每个请求都通知'
-              : `安静 ${settleSeconds} 秒算任务结束，整段压成一条（不影响会话通知）`,
+              ? t('settleEvery')
+              : t('settleHint', { seconds: settleSeconds }),
           ),
         ),
       )
@@ -1140,13 +1515,13 @@ window.__ModuleLoader__.load({
         h(
           'div',
           { className: 'lg-head', style: { marginBottom: 0 } },
-          h('span', { className: 'lg-name' }, 'DSH 内部通知'),
+          h('span', { className: 'lg-name' }, t('inAppName')),
           h(
             'span',
             { className: `lg-badge${inAppEnabled && !globalOff ? ' on' : ''}` },
             inAppEnabled
-              ? (globalOff ? '已配置，但总开关关闭' : '已开启')
-              : '未开启',
+              ? (globalOff ? t('inAppConfiguredOff') : t('inAppOn'))
+              : t('inAppOff'),
           ),
         ),
         h(
@@ -1154,13 +1529,13 @@ window.__ModuleLoader__.load({
           { className: 'lg-hint', style: { margin: '2px 0 8px' } },
           // 「两个触发源都开着会各闪一次」不再写在这里：那句话已经由上面的
           // 黄色警示条统一承担，重复解释只会让用户以为有两件不同的事。
-          '网关请求或回合结束时整个程序背景闪动，与群机器人独立、无需 Webhook。',
+          t('inAppHint'),
         ),
         h(
           'div',
           { className: 'lg-row-split', style: { marginBottom: 10 } },
           h(Toggle, {
-            label: '启用 DSH 内部通知',
+            label: t('inAppEnable'),
             checked: inAppEnabled,
             disabled: saving,
             onChange: value => setPath(['inApp', 'enabled'], value),
@@ -1171,12 +1546,12 @@ window.__ModuleLoader__.load({
             h(
               'button',
               { className: 'lg-btn-ghost', onClick: runPreview, disabled: previewing },
-              previewing ? '闪动中…' : '闪一下试试',
+              previewing ? t('flashing') : t('tryFlash'),
             ),
             h(
               'button',
               { className: 'lg-btn-ghost', onClick: runSoundTest, disabled: soundTesting },
-              soundTesting ? '播放中…' : '试听声音',
+              soundTesting ? t('playing') : t('trySound'),
             ),
           ),
         ),
@@ -1185,7 +1560,7 @@ window.__ModuleLoader__.load({
           'div',
           { className: 'lg-controls' },
           h(NumberField, {
-            label: '次数',
+            label: t('flashesLabel'),
             value: inAppFlashes,
             min: LIMITS.flashes.min,
             max: LIMITS.flashes.max,
@@ -1198,7 +1573,7 @@ window.__ModuleLoader__.load({
             },
           }),
           h(NumberField, {
-            label: '时长',
+            label: t('secondsLabel'),
             value: inAppSeconds,
             min: LIMITS.seconds.min,
             max: LIMITS.seconds.max,
@@ -1225,7 +1600,7 @@ window.__ModuleLoader__.load({
           { className: 'lg-hint', style: { margin: '6px 0 0' } },
           previewMsg !== ''
             ? previewMsg
-            : `${inAppSeconds} 秒内 ${inAppFlashes} 次，每次约 ${inAppPeriod} 毫秒`,
+            : t('flashSummary', { seconds: inAppSeconds, flashes: inAppFlashes, period: inAppPeriod }),
         ),
       )
 
@@ -1241,10 +1616,10 @@ window.__ModuleLoader__.load({
       const channelBlock = (name, kind, cfg, ready, hint, fields) => {
         const on = cfg.enabled === true
         const badge = ready
-          ? { text: '已就绪', cls: ' on' }
+          ? { text: t('ready'), cls: ' on' }
           : on
-            ? { text: '缺少 Webhook', cls: '' }
-            : { text: '未启用', cls: '' }
+            ? { text: t('missingWebhook'), cls: '' }
+            : { text: t('notEnabled'), cls: '' }
         return h(
           'div',
           { className: 'lg-block' },
@@ -1267,8 +1642,8 @@ window.__ModuleLoader__.load({
             'p',
             { className: 'lg-hint', style: { color: 'var(--dsw-alias-state-warn-primary, #c9821a)' } },
             kind === 'wechat'
-              ? '还差凭据：Server酱 SendKey 或 WxPusher appToken 填一个才会发送。'
-              : '还差 Webhook 地址：填好后才会发送。',
+              ? t('needWechatCred')
+              : t('needWebhook'),
           ),
           ...fields.map(([key, label, placeholder]) =>
             h(Field, {
@@ -1293,26 +1668,25 @@ window.__ModuleLoader__.load({
           h(
             'div',
             { style: { display: 'flex', alignItems: 'flex-start', gap: 12 } },
-            h('p', { className: 'lg-title', style: { flex: '1 1 auto', minWidth: 0, margin: 0 } }, '网关与通知'),
+            h('p', { className: 'lg-title', style: { flex: '1 1 auto', minWidth: 0, margin: 0 } }, t('title')),
             h(
               'button',
               {
                 className: 'lg-btn-star',
                 onClick: runStar,
                 disabled: starring,
-                title: '用本机 GitHub 凭据给这个仓库点星，然后打开仓库页',
+                title: t('starTip'),
               },
-              starring ? '★ 处理中…' : '★ 点个 star 吧',
+              starring ? t('starring') : t('star'),
             ),
           ),
           h(
             'p',
             { className: 'lg-sub' },
-            '把 DSH 里已注册的模型用本机 OpenAI 兼容端点暴露给 Codex 等客户端。'
-              + '下面配置任务结束后的通知：外部客户端通过网关跑完任务，以及本机 DSH 会话回合结束。',
+            t('subtitleGateway') + ' ' + t('subtitleNotify'),
             globalOff
-              ? ' 总开关已关：以下设置暂不生效。'
-              : (readyCount > 0 ? ` 当前 ${readyCount} 个渠道就绪。` : ' 当前没有可用渠道。'),
+              ? t('globalOffHint')
+              : (readyCount > 0 ? t('readyCountHint', { count: readyCount }) : t('noChannelHint')),
           ),
         ),
 
@@ -1329,7 +1703,7 @@ window.__ModuleLoader__.load({
           'div',
           { className: 'lg-toolbar' },
           h(Toggle, {
-            label: '启用通知',
+            label: t('enableNotify'),
             checked: settings.enabled !== false,
             disabled: saving,
             onChange: value => setPath(['enabled'], value),
@@ -1337,24 +1711,24 @@ window.__ModuleLoader__.load({
           // 「子代理会话也通知」换成「开启声音通知」：前者默认关、几乎没人会开，
           // 而「任务结束了给我响一声」是更常见的诉求。
           h(Toggle, {
-            label: '开启声音通知',
-            title: '任务结束时响一声提示音。默认关——声音比视觉打扰强得多，需要时再开',
+            label: t('enableSound'),
+            title: t('enableSoundTip'),
             checked: settings.sound?.enabled === true,
             disabled: saving,
             onChange: value => setPath(['sound', 'enabled'], value),
           }),
           h(Toggle, {
-            label: '显示技能',
-            title: '取自 skill 工具自己声明的名称，准确；没用技能时不显示',
+            label: t('showSkills'),
+            title: t('showSkillsTip'),
             checked: settings.showSkills !== false,
             disabled: saving,
             onChange: value => setPath(['showSkills'], value),
           }),
           h(Toggle, {
-            label: '显示插件',
+            label: t('showPlugins'),
             // 这是全插件唯一靠推断的字段，必须在这里讲清楚，不能让人以为
             // 它是 DSH 报出来的事实。
-            title: '默认关。DSH 的工具注册不记录归属插件，这里按工具名约定反推，插件改版换了工具名可能漏报或报错',
+            title: t('showPluginsTip'),
             checked: settings.showPlugins === true,
             disabled: saving,
             onChange: value => setPath(['showPlugins'], value),
@@ -1362,7 +1736,7 @@ window.__ModuleLoader__.load({
           h(
             'button',
             { className: 'lg-btn', onClick: runTest, disabled: testing },
-            testing ? '发送中…' : '测试通知',
+            testing ? t('sending') : t('sendTest'),
           ),
         ),
 
@@ -1371,103 +1745,102 @@ window.__ModuleLoader__.load({
 
         // 顺序按实际使用频率排：飞书、钉钉在前，企业微信与微信在后。
         channelBlock(
-          '飞书',
+          t('chFeishu'),
           'feishu',
           feishu,
           Boolean(feishu.enabled && feishu.webhook),
-          '群 → 设置 → 群机器人 → 添加 → 自定义机器人 → 复制 Webhook；开了签名校验就把密钥填上。',
+          t('hintFeishu'),
           [
-            ['webhook', 'Webhook 地址', 'https://open.feishu.cn/open-apis/bot/v2/hook/...'],
-            ['secret', '签名密钥（可选）', '未开启签名校验则留空'],
+            ['webhook', t('fWebhook'), t('phWebhookFeishu')],
+            ['secret', t('fSecret'), t('fSecretEmpty')],
           ],
         ),
         channelBlock(
-          '钉钉',
+          t('chDingtalk'),
           'dingtalk',
           dingtalk,
           Boolean(dingtalk.enabled && dingtalk.webhook),
-          '群 → 智能群助手 → 添加机器人 → 自定义 → 复制 Webhook。'
-            + '若安全设置选了「加签」，把密钥一并填上；选了「自定义关键词」则不用。',
+          t('hintDingtalk'),
           [
-            ['webhook', 'Webhook 地址', 'https://oapi.dingtalk.com/robot/send?access_token=...'],
-            ['secret', '加签密钥（选了加签才填）', 'SEC...'],
+            ['webhook', t('fWebhook'), t('phWebhookDingtalk')],
+            ['secret', t('fSignSecret'), 'SEC...'],
           ],
         ),
         channelBlock(
-          '企业微信（实验功能）',
+          t('chWecom') + t('expSuffix'),
           'wecom',
           wecom,
           Boolean(wecom.enabled && wecom.webhook),
-          '群 → 群机器人 → 添加机器人 → 创建 → 复制 Webhook 地址。',
-          [['webhook', 'Webhook 地址', 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...']],
+          t('hintWecom'),
+          [['webhook', t('fWebhook'), t('phWebhookWecom')]],
         ),
         channelBlock(
-          '微信（实验功能）',
+          t('chWechat') + t('expSuffix'),
           'wechat',
           wechat,
           Boolean(wechat.enabled && (wechat.serverchanSendKey || wechat.wxpusherAppToken)),
-          '微信不开放第三方直接推送到个人号，需经服务号中转。个人主体无法自建服务号，所以用服务商通道：Server酱或 WxPusher。',
+          t('hintWechat'),
           [
-            ['serverchanSendKey', 'Server酱 SendKey', 'SCT... 或 sctp...'],
-            ['wxpusherAppToken', '或 WxPusher appToken', 'AT_...'],
+            ['serverchanSendKey', t('fServerchan'), t('phServerchan')],
+            ['wxpusherAppToken', t('fWxpusher'), t('phWxpusher')],
           ],
         ),
 
         channelBlock(
-          'Telegram（实验功能）',
+          t('chTelegram') + t('expSuffix'),
           'telegram',
           telegram,
           Boolean(telegram.enabled && telegram.botToken && telegram.chatId),
-          '找 @BotFather 建机器人拿 token；chatId 可以是你的用户 id 或群 id（负数）。',
+          t('hintTelegram'),
           [
-            ['botToken', 'Bot Token', '123456:ABC-DEF...'],
-            ['chatId', 'Chat ID', '你的用户 id 或 -1001234567890'],
+            ['botToken', t('fBotToken'), t('phBotToken')],
+            ['chatId', t('fChatId'), t('phChatId')],
           ],
         ),
         channelBlock(
-          'Slack（实验功能）',
+          t('chSlack') + t('expSuffix'),
           'slack',
           slack,
           Boolean(slack.enabled && (slack.webhook || (slack.botToken && slack.channel))),
-          '两种方式二选一：Incoming Webhook 最简单；或填 Bot Token + Channel（如 C0123456789）。',
+          t('hintSlack'),
           [
-            ['webhook', 'Incoming Webhook（方式一）', 'https://hooks.slack.com/services/...'],
-            ['botToken', 'Bot Token（方式二）', 'xoxb-...'],
-            ['channel', 'Channel id（配方式二）', 'C0123456789'],
+            ['webhook', t('fSlackWebhook'), t('phSlackWebhook')],
+            ['botToken', t('fSlackToken'), t('phSlackToken')],
+            ['channel', t('fChannelId'), t('phChannelId')],
           ],
         ),
         channelBlock(
-          'Discord（实验功能）',
+          t('chDiscord') + t('expSuffix'),
           'discord',
           discord,
           Boolean(discord.enabled && discord.webhook),
-          '频道设置 → 整合 → Webhook → 新建 → 复制 URL。通知不会触发 @ 提醒。',
-          [['webhook', 'Webhook 地址', 'https://discord.com/api/webhooks/...']],
+          t('hintDiscord'),
+          [['webhook', t('fWebhook'), 'https://discord.com/api/webhooks/...']],
         ),
         channelBlock(
-          'QQ 机器人（实验功能）',
+          t('chQq') + t('expSuffix'),
           'qq',
           qq,
           Boolean(qq.enabled && qq.appId && qq.appSecret && (qq.openid || qq.groupOpenid)),
-          '需在 QQ 开放平台注册机器人。目标二选一：单聊填 openid，群聊填 groupOpenid。',
+          t('hintQq'),
           [
-            ['appId', 'AppID', '102xxxxxx'],
-            ['appSecret', 'AppSecret', '机器人密钥'],
-            ['openid', 'openid（单聊）', '留空则用群聊'],
-            ['groupOpenid', 'groupOpenid（群聊）', '群会话 id'],
+            ['appId', t('fAppId'), t('phAppId')],
+            ['appSecret', t('fAppSecret'), t('phAppSecret')],
+            ['openid', t('fOpenid'), t('phOpenid')],
+            ['groupOpenid', t('fGroupOpenid'), t('phGroupOpenid')],
           ],
         ),
         channelBlock(
-          '邮件（SMTP）（实验功能）',
+          t('chEmail') + t('expSuffix'),
           'email',
           email,
           Boolean(email.enabled && email.host && email.user && email.pass && email.to),
-          '发件服务器 + 应用专用密码（多数邮箱需先在设置里开「SMTP 服务」并生成授权码，不要用登录密码）。',
+          t('hintEmail'),
           [
-            ['host', 'SMTP 服务器', 'smtp.qq.com'],
-            ['user', '发件账号', 'you@example.com'],
-            ['pass', '授权码 / 密码', '应用专用密码'],
-            ['to', '收件地址', 'you@example.com'],
+            ['host', t('fSmtpHost'), t('phSmtpHost')],
+            ['user', t('fSmtpUser'), t('phEmail')],
+            ['pass', t('fSmtpPass'), t('phSmtpPass')],
+            ['to', t('fSmtpTo'), t('phEmail')],
           ],
         ),
 
@@ -1480,14 +1853,14 @@ window.__ModuleLoader__.load({
           },
           saveMsg.text,
         ),
-        testMsg !== '' && h(
+        testMsg.text !== '' && h(
           'div',
           {
-            className: `lg-status ${testMsg.includes('成功') ? 'lg-ok' : 'lg-bad'}`,
+            className: `lg-status lg-${testMsg.kind}`,
             role: 'status',
             'aria-live': 'polite',
           },
-          testMsg,
+          testMsg.text,
         ),
       )
     }
@@ -1509,8 +1882,33 @@ window.__ModuleLoader__.load({
     let lastSyncedLang = null
 
     function apply(ctx) {
-      const t = ctx.locale.bind(NS)
-      ctx.effect(() => ctx.locale.register(NS, { zh: DICT.zh, en: DICT.en }), 'llm-gateway: dictionaries')
+      /**
+       * 词表注册 + 翻译绑定。
+       *
+       * 注意这里**不能**再用 `const t = ctx.locale.bind(NS)`：那会遮蔽上面
+       * 那个模块级的 `t`，而设置页正是在模块级作用域里调用它的。之前正是
+       * 这个遮蔽让「界面文案跟随语言」这件事静默失效——`t` 只在 apply 内
+       * 可见，设置页用的仍是硬编码中文。
+       *
+       * 现在改为：注册词表 → 读当前语言 → 绑定模块级 `t`，并在语言变化时
+       * 重绑。设置页注册里带 `label: () => t('nav')`，语言一变就取到新值。
+       */
+      ctx.effect(() => {
+        const dispose = ctx.locale.register(NS, { zh: DICT.zh, en: DICT.en })
+        const refresh = () => {
+          try {
+            bindTranslator(ctx.locale.getLocale()?.active)
+          } catch {
+            /* 拿不到就保持当前绑定 */
+          }
+        }
+        refresh()
+        const unsubscribe = ctx.locale.subscribe?.(refresh)
+        return () => {
+          try { unsubscribe?.() } catch { /* 已注销 */ }
+          try { dispose?.() } catch { /* 已注销 */ }
+        }
+      }, 'llm-gateway: dictionaries')
 
       /**
        * 把当前界面语言同步给 Host。
