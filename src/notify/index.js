@@ -223,6 +223,17 @@ export function createNotifier({ readConfig, log, hub }) {
           reply: '',
           toolCallCount: 0,
           reasonKind: 'completed',
+          /**
+           * 最后一个步骤是不是工具调用步。
+           *
+           * 这个标记决定「窗口到期时这个任务到底结束了没有」。工具的下一步
+           * 必然还有请求，所以窗口到期时若最后一步是 tool-calls，说明任务
+           * 还在跑——此时不能发通知，只能等下一个请求继续推窗口。
+           *
+           * 没有这个判断就会出现：任务还在读文件，通知已经发了一条
+           * 「✅ 已完成」，然后又发一条、再一条。
+           */
+          awaitingNextStep: false,
           modelLabel: info?.modelLabel ?? '',
           clientLabel: info?.clientLabel ?? '',
           protocol: info?.protocol ?? '',
@@ -256,6 +267,7 @@ export function createNotifier({ readConfig, log, hub }) {
       const kind = typeof info?.reasonKind === 'string' && info.reasonKind !== ''
         ? info.reasonKind
         : 'completed';
+      pending.awaitingNextStep = kind === 'tool-calls';
       if (kind !== 'tool-calls') {
         pending.reasonKind = kind;
         pending.failureMessage = typeof info?.failureMessage === 'string' ? info.failureMessage : '';
@@ -267,6 +279,22 @@ export function createNotifier({ readConfig, log, hub }) {
         if (settleTimer !== undefined) clearTimeout(settleTimer);
         settleTimer = setTimeout(() => {
           settleTimer = undefined;
+          /**
+           * 窗口到期时先问一句：任务真的结束了吗？
+           *
+           * 最后一步是工具调用（`tool-calls`）时，agent 还没把结果交给
+           * 模型，下一步请求一定会来——只是可能比窗口长（读大文件、跑
+           * 测试、等构建）。这时发通知就会「任务还在跑，消息已经发出去」，
+           * 而且每过一个窗口再发一条。
+           *
+           * 所以这里不发、也不清 pending：保留已累积的 token 与耗时，
+           * 等下一个请求来把窗口往后推。如果任务真的死在那里（客户端
+           * 崩了），这条通知就不发——宁可少一条「完成」，也不发一条假的。
+           */
+          if (pending?.awaitingNextStep === true) {
+            log('网关静默窗口到期，但最后一步是工具调用，任务未结束，继续等待');
+            return;
+          }
           void flushGateway().catch((error) => log(`网关通知发送失败：${error?.message ?? error}`));
         }, settle * 1000);
         // 通知不该把进程钉住：宿主退出时它不能成为最后一个活句柄。
@@ -340,6 +368,15 @@ export function createNotifier({ readConfig, log, hub }) {
     /** 主动闪一下（宿主侧），返回送达页面数。 */
     flash() {
       return emitFlash({});
+    },
+    /**
+     * 只读快照：当前聚合槽的状态。
+     *
+     * 给测试用，也让这里的状态在排查时不必靠猜。返回的是浅拷贝，外部改它
+     * 不会影响调度器。
+     */
+    pendingSnapshotForTest() {
+      return pending === null ? null : { ...pending };
     },
     /** 冲刷未到期的聚合槽。插件卸载、进程收尾时调。 */
     async flush() {

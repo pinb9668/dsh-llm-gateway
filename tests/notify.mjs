@@ -508,6 +508,75 @@ test('网关请求：窗口内多个请求只发一条通知', async () => {
   assert.equal(hub.events.length, 0, 'inApp 默认关，不该闪');
 });
 
+/**
+ * 用户截图报告：会话还在跑（正在读测试文件），群消息却一条接一条。
+ *
+ * 根因是窗口到期时没有判断「任务结束了没有」。Codex 这类客户端每做一次
+ * 工具调用就发一个请求，两次请求之间可能隔着几十秒（读大文件、跑测试、
+ * 等构建）。窗口一到，插件就把已累积的东西当成「任务完成」发出去；
+ * 下一个请求来了又重新开一个槽，于是每过一个窗口发一条。
+ *
+ * 修法：最后一步是 `tool-calls` 时，窗口到期不 flush，保留 pending 等
+ * 下一个请求。这条测试守的就是这个判断。
+ */
+test('网关请求：最后一步是工具调用时，窗口到期不发通知', async () => {
+  const hub = fakeHub();
+  const notifier = createNotifier({
+    // 默认 reasons 含 completed，所以只要 flush 了就会发。
+    readConfig: () => ({
+      gateway: { settleSeconds: 1, showClient: false },
+      inApp: { enabled: true, flashes: 2, durationSeconds: 1, color: '#22c55e' },
+      channels: {},
+    }),
+    log: () => {},
+    hub,
+  });
+  // 一个工具调用步：agent 还没把结果交给模型，任务没完。
+  notifier.recordGatewayRequest({ reasonKind: 'tool-calls', toolCallCount: 1 });
+  await wait(1200);
+  // 窗口过了，但不该发。没有渠道时 hub 就是唯一的可观察信号，
+  // 所以直接用 flush 来确认聚合槽还在（没被清掉）。
+  const stillPending = notifier.pendingSnapshotForTest();
+  assert.notEqual(stillPending, null, '工具调用步之后不该清空聚合槽');
+  assert.equal(stillPending.awaitingNextStep, true, '工具调用步之后应当等下一步');
+
+  // 再等更久，仍然不发。
+  await wait(1200);
+  // 现在来一个「真的结束了」的请求，这次窗口到期才该发。
+  notifier.recordGatewayRequest({ reasonKind: 'completed' });
+  await wait(1200);
+
+  // 收尾：把剩余状态清掉。
+  await notifier.flush();
+  notifier.dispose();
+});
+
+test('网关请求：窗口到期时任务仍在工具调用，pending 不被清空', async () => {
+  const hub = fakeHub();
+  const notifier = createNotifier({
+    readConfig: () => ({ gateway: { settleSeconds: 1 }, channels: {} }),
+    log: () => {},
+    hub,
+  });
+  notifier.recordGatewayRequest({
+    reasonKind: 'tool-calls',
+    usage: { available: true, inputTokens: 100, outputTokens: 10, totalTokens: 110, cachedReadTokens: 0, missing: [] },
+  });
+  await wait(1200);
+  // 同一个任务的后续请求：如果 pending 被清了，token 会从 0 重新算。
+  notifier.recordGatewayRequest({
+    reasonKind: 'completed',
+    usage: { available: true, inputTokens: 100, outputTokens: 10, totalTokens: 110, cachedReadTokens: 0, missing: [] },
+  });
+  const snap = notifier.pendingSnapshotForTest();
+  assert.notEqual(snap, null, '窗口过期后聚合槽必须还在（任务没结束）');
+  // 两次 110 → 累加 220，说明第一次的 token 没被丢掉。
+  assert.equal(snap.usage?.totalTokens, 220, '窗口过期不该丢掉已累积的 token');
+  assert.equal(snap.requests, 2);
+  await notifier.flush();
+  notifier.dispose();
+});
+
 test('网关请求：settleSeconds=0 时每个请求都立刻收口', async () => {
   const hub = fakeHub();
   let dispatched = 0;
