@@ -1,6 +1,6 @@
 {
   "name": "@morgan9668/dsh-llm-gateway",
-  "version": "1.9.9",
+  "version": "1.9.10",
   "type": "module",
   "description": "本地 OpenAI 兼容网关，把 DSH 里注册的每个模型暴露给 Codex 等外部客户端；同时接管任务完成通知（飞书 / 钉钉 / 企业微信 / 微信，含 DSH 界面闪动）。",
   "author": "chenzhao",
@@ -60,7 +60,7 @@
     "access": "public"
   },
   "scripts": {
-    "test": "node tests/stream-failure.mjs && node tests/body-limit.mjs && node tests/image-budget.mjs && node tests/current-turn-images.mjs && node tests/auth.mjs && node tests/notify.mjs && node tests/channels.mjs && node tests/i18n.mjs && node tests/notify-api.mjs && node tests/client.mjs && node tests/locale-ui.mjs"
+    "test": "node tests/stream-failure.mjs && node tests/body-limit.mjs && node tests/image-budget.mjs && node tests/current-turn-images.mjs && node tests/reasoning-efforts.mjs && node tests/auth.mjs && node tests/notify.mjs && node tests/channels.mjs && node tests/i18n.mjs && node tests/notify-api.mjs && node tests/client.mjs && node tests/locale-ui.mjs"
   },
   "bugs": {
     "url": "https://github.com/pinb9668/dsh-llm-gateway/issues"

@@ -9,7 +9,7 @@
  */
 
 import http from 'node:http';
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -22,6 +22,7 @@ import { createConfigStore } from './src/notify/store.js';
 import { starRepository } from './src/notify/star.js';
 import { installedConflicts } from './src/notify/peers.js';
 import { createStreamCollector, summarizeCollected, tapStream } from './src/notify/stream-tap.js';
+import { catalogEntryFor } from './src/codex-catalog.js';
 
 export const name = 'dsh-llm-gateway';
 
@@ -92,13 +93,43 @@ const GROUP_PREFIXES = new Set(['deepseek', 'buddy', 'free']);
  *
  * 为什么选这五个名字：它们在 Codex 枚举里、在桌面端白名单里、且不会被
  * 那条 `"persistent" !== effort` 的过滤链摘掉。
+ *
+ * ⚠️ 以前这里有个真实的错档缺陷（用户报的「4 档只显示 3 档」）：
+ * 上游（pi-ai）的完整档位是 `minimal / low / medium / high / xhigh / max` 六档，
+ * 而槽位阶梯只有五个名字。`slotize` 在「档位数 > 槽位数」时走**等距抽样**，
+ * 4 档本可以直接一对一，却因为拿 `minimal` 和 `max` 去比而抽掉了首尾，
+ * 于是 4 档的模型被画成 3 个落点。
+ *
+ * 现在槽位阶梯是完整的 6 个，且**顺序与 Codex 自带目录一致**：
+ * Codex 的六个档位实测是 `low → medium → high → xhigh → max → ultra`
+ * （见 `codex debug models --bundled`，6 档模型的声明就是这个顺序）。
+ * 任何 ≤6 档的模型都能**一一对应**，不再抽样、不再丢档。
  */
-const SLOT_LADDER = ['low', 'medium', 'high', 'xhigh', 'ultra'];
+const SLOT_LADDER = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
+
+/**
+ * pi-ai 认识的真档位，按弱到强。用于把槽位数量收敛到「这个模型真有这么多档」。
+ * 注意 `ultra` 不在这里：它是纯槽位名，上游不认。
+ */
+const REAL_EFFORT_ORDER = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+
+/**
+ * 把真实档位名规范成 pi-ai 的强弱次序，用于稳定排序。
+ *
+ * 上游偶尔会给 `disabled` / `balanced` / `deep` 这类别名，也可能给的顺序不是
+ * 强弱顺序。这里统一按 `REAL_EFFORT_ORDER` 排，未知档位保持原相对顺序追加在末尾。
+ */
+function orderEfforts(levels) {
+  const list = (Array.isArray(levels) ? levels : []).filter((x) => typeof x === 'string' && x !== '');
+  const known = REAL_EFFORT_ORDER.filter((level) => list.includes(level));
+  const unknown = list.filter((level) => !REAL_EFFORT_ORDER.includes(level));
+  return [...known, ...unknown];
+}
 
 /**
  * 把一个模型的真实档位列表压成槽位。
  *
- * - 档位数 ≤ 槽位数：一一对应，槽位就是前 N 个名字；
+ * - 档位数 ≤ 槽位数：一一对应，槽位就是前 N 个名字（**不抽样**）；
  * - 档位数 > 槽位数（实测最多 7 档，只有 2 个免费通道模型）：按等距抽样取代表，
  *   保证最强档和档位两端一定被覆盖。返回的 `map` 让换算可逆。
  *
@@ -106,19 +137,20 @@ const SLOT_LADDER = ['low', 'medium', 'high', 'xhigh', 'ultra'];
  * @returns {{ slots: string[], map: Map<string,string> }}
  */
 function slotize(levels) {
-  const n = Array.isArray(levels) ? levels.length : 0;
+  const ordered = orderEfforts(levels);
+  const n = ordered.length;
   if (n === 0) return { slots: [], map: new Map() };
   const slots = SLOT_LADDER.slice(0, Math.min(n, SLOT_LADDER.length));
   const map = new Map();
   if (n <= SLOT_LADDER.length) {
-    // 一一对应
-    for (let i = 0; i < n; i += 1) map.set(SLOT_LADDER[i], levels[i]);
+    // 一一对应：第 k 个槽位就是第 k 个真档位，一个不丢。
+    for (let i = 0; i < n; i += 1) map.set(SLOT_LADDER[i], ordered[i]);
   } else {
     // 等距抽样：0 .. n-1 均匀落到 slots.length 个点上
     const last = slots.length - 1;
     for (let i = 0; i < slots.length; i += 1) {
       const idx = Math.round((i * (n - 1)) / last);
-      map.set(slots[i], levels[idx]);
+      map.set(slots[i], ordered[idx]);
     }
   }
   return { slots, map };
@@ -2469,7 +2501,9 @@ export function apply(ctx, rawConfig) {
     response.end(JSON.stringify(payload));
   };
 
-  /** 网关自身的只读状态：设置页顶部那一行用它，用户据此确认网关在工作。 */
+  /**
+   * 网关自身的只读状态：设置页顶部那一行用它，用户据此确认网关在工作。
+   */
   /**
    * 当前 profile 的根目录。
    *
@@ -2479,22 +2513,136 @@ export function apply(ctx, rawConfig) {
    */
   const profileDir = process.env.DSH_PROFILE_DIR ?? '';
 
-  const gatewayStatus = () => ({
-    host: config.host,
-    port: config.port,
-    listening: server.listening,
-    models: cache.length,
-    // 认证开着时不说密钥内容，只说「开了」——设置页在浏览器里，
-    // 把密钥回显出去等于把它写进 DOM 和截图。
-    auth: apiKey !== '',
+  /**
+   * 让 Codex 的模型下拉框跟上 DSH 的实际模型。
+   *
+   * **问题**：Codex 读的是 `~/.codex/config.toml` 里 `model_catalog_json` 指向的
+   * **静态快照文件**，不是实时问网关。那份文件由 `build-dsh-catalog.cjs` 手工
+   * 生成。于是 DSH 里关掉一个 provider（比如 our-free-model）之后，网关
+   * `/v1/models` 已经不再列出那些模型，Codex 的下拉框却还是旧的那一份——
+   * 重启 Codex 也没用，它只是重新读同一个文件。
+   *
+   * **做法**：网关自己按「当前真实模型列表」重写那份文件，条件全部满足才动：
+   *   1. `config.toml` 里确实配了 `model_catalog_json`（用户在走这条路）；
+   *   2. 该路径指向的文件存在且能被我们解析成 `{models:[…]}`（不是别人的格式）；
+   *   3. 文件的模型集合与当前列表**确实不同**——相同就不写，避免无意义 IO
+   *      和时钟漂移。
+   *
+   * **不做**的事：不改 `config.toml` 本身，不创建新文件，不动别的字段。
+   * 任何一个前提不满足就静默跳过——这条链路是「顺带帮个忙」，坏了不能
+   * 影响网关本身。
+   */
+  async function syncCodexCatalog() {
+    const codexDir = join(homedir(), '.codex');
+    const configPath = join(codexDir, 'config.toml');
+    let catalogPath;
+    try {
+      const text = readFileSync(configPath, 'utf8');
+      const match = text.match(/^\s*model_catalog_json\s*=\s*["']([^"']+)["']/mu);
+      if (match === null) return;
+      catalogPath = match[1];
+    } catch {
+      return; // 没装 Codex / 读不到配置：不是错误
+    }
+
+    let existing;
+    try {
+      existing = JSON.parse(readFileSync(catalogPath, 'utf8'));
+    } catch {
+      return; // 文件不存在或不是我们的格式：不擅自创建
+    }
+    if (existing === null || typeof existing !== 'object' || !Array.isArray(existing.models)) return;
+    if (existing.models.length === 0) return; // 空模板不可信，别拿它覆盖
+
+    const entries = await listModels();
+
     /**
-     * 与本插件重复通知、且确实装在同一 profile 里的插件。
+     * 空列表一律不写。
      *
-     * 设置页只在它非空时显示「通知会发两次」的警示条。没装却警告，
-     * 用户会去找一个根本不在列表里的插件。
+     * 这是一条真实事故换来的护栏：`listModels()` 在 provider 还没注册好、
+     * 或所有 adapter 都暂时失败时会返回**空数组**（它按 provider 逐个 try，
+     * 失败只写日志）。早一版没有这道判断，于是在启动早期拿空数组当「用户把
+     * 模型全删了」，把一份 67 个模型的目录直接写成 0 个——Codex 的下拉框
+     * 当场清空。
+     *
+     * 宁可这次不同步，也不能拿一个「可能是暂时的」空结果去覆盖用户的文件。
+     * 下一次触发（重启 / 重新挂载）自然会再来一遍。
      */
-    conflicts: installedConflicts(profileDir),
-  });
+    if (entries.length === 0) {
+      log('Codex 目录同步跳过：当前模型列表为空（provider 可能尚未就绪），不覆盖现有文件');
+      return;
+    }
+
+    const wantedIds = entries.map((entry) => entry.publicId);
+    const currentIds = existing.models
+      .map((model) => (typeof model?.slug === 'string' ? model.slug : ''))
+      .filter((slug) => slug !== '');
+    if (wantedIds.slice().sort().join('\n') === currentIds.slice().sort().join('\n')) return;
+
+    /**
+     * 「一次少掉一大半」也拒绝。
+     *
+     * 单个 provider 掉线（比如 our-free-model 被关）应当同步——那是用户的真实
+     * 意图。但如果新列表连现有的一半都不到，更可能是某个 provider 还没挂上，
+     * 而不是用户真删了那么多。留一条日志让人能看见被跳过了什么。
+     */
+    if (wantedIds.length * 2 < currentIds.length) {
+      log(`Codex 目录同步跳过：新列表只有 ${wantedIds.length} 个模型，不足现有的 `
+        + `${currentIds.length} 个的一半，疑似 provider 未就绪`);
+      return;
+    }
+
+    const gone = currentIds.filter((id) => !wantedIds.includes(id));
+    const added = wantedIds.filter((id) => !currentIds.includes(id));
+    // 模板：拿现有条目当形状参考，其余字段由共享规则补齐
+    // （与 `build-dsh-catalog.cjs` 用的是同一份 `catalogEntryFor`）。
+    const template = existing.models.find((m) => m.tool_mode === undefined || m.tool_mode === null)
+      ?? existing.models[0];
+    const nextModels = entries.map((entry, index) => catalogEntryFor(template, entry, index));
+    const catalog = { ...existing, models: nextModels };
+    const temporary = `${catalogPath}.${process.pid}.tmp`;
+    writeFileSync(temporary, `${JSON.stringify(catalog, null, 2)}\n`, 'utf8');
+    renameSync(temporary, catalogPath);
+    log(`Codex 模型目录已同步：${currentIds.length} → ${nextModels.length} 个模型`
+      + `${added.length > 0 ? `，新增 ${added.length}` : ''}`
+      + `${gone.length > 0 ? `，移除 ${gone.length}` : ''}`);
+  }
+
+  /**
+   * 设置页顶部的状态行。
+   *
+   * `models` 曾经直接取 `cache.length`，而 `cache` 只在**第一次模型调用发生
+   * 之后**才被填充（`listModels()` 是按需加载的）。于是刚启动、还没跑过任何
+   * 请求时，设置页会写「0 个模型」，看起来像网关一个模型都没接上。
+   *
+   * 现在改用异步版本：没有缓存就现拉一次（`listModels()` 自带 10 秒缓存与
+   * 并发去重，代价可控）。拉不到时退回缓存里的旧值，而不是编一个数。
+   */
+  const gatewayStatus = async () => {
+    if (cache.length === 0) {
+      try {
+        await listModels();
+      } catch (error) {
+        log(`状态行读取模型目录失败：${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    return {
+      host: config.host,
+      port: config.port,
+      listening: server.listening,
+      models: cache.length,
+      // 认证开着时不说密钥内容，只说「开了」——设置页在浏览器里，
+      // 把密钥回显出去等于把它写进 DOM 和截图。
+      auth: apiKey !== '',
+      /**
+       * 与本插件重复通知、且确实装在同一 profile 里的插件。
+       *
+       * 设置页只在它非空时显示「通知会发两次」的警示条。没装却警告，
+       * 用户会去找一个根本不在列表里的插件。
+       */
+      conflicts: installedConflicts(profileDir),
+    };
+  };
 
   ctx.inject?.(['webServer'], (scoped) => {
     const web = scoped.webServer;
@@ -2541,7 +2689,7 @@ export function apply(ctx, rawConfig) {
           saved,
           ...(saved ? {} : { error: detail ?? '配置写入失败' }),
           settings: normalizeNotify(next),
-          status: gatewayStatus(),
+          status: await gatewayStatus(),
         });
         return;
       }
@@ -2552,7 +2700,7 @@ export function apply(ctx, rawConfig) {
       sendJson(response, 200, {
         ok: true,
         settings: notifier.currentConfig(),
-        status: gatewayStatus(),
+        status: await gatewayStatus(),
         viewers: notifier.viewers,
       });
     });
@@ -2773,6 +2921,11 @@ export function apply(ctx, rawConfig) {
   ctx.effect(() => {
     server.listen(config.port, config.host, () => {
       log(`listening on http://${config.host}:${config.port}`);
+      // 模型目录变了就同步一遍 Codex 的 model_catalog_json。
+      // 监听之后再做，避免拖慢端口可用时间。
+      void syncCodexCatalog().catch((error) => {
+        log(`Codex 目录同步失败：${error instanceof Error ? error.message : String(error)}`);
+      });
     });
     // 关服之前先把还没到期的聚合槽发出去：用户可能刚收到一个任务的结果，
     // 插件正好在这一刻被 reconcile（改配置、重载）。默默丢掉那条通知比

@@ -57,7 +57,7 @@ window.__ModuleLoader__.load({
         listening: '监听中',
         notListening: '未监听',
         needsAuth: '需 Bearer 认证',
-        noAuth: '免认证（仅回环）',
+        noAuth: '免认证',
         modelsCount: '{count} 个模型',
 
         // 副标题
@@ -232,7 +232,7 @@ window.__ModuleLoader__.load({
         listening: 'Listening',
         notListening: 'Not listening',
         needsAuth: 'Bearer auth required',
-        noAuth: 'no auth (loopback only)',
+        noAuth: 'no auth',
         modelsCount: '{count} models',
 
         subtitleGateway: 'Exposes every model registered in DSH through a local OpenAI-compatible endpoint for Codex and other clients.',
