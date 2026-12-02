@@ -95,16 +95,19 @@ dsh plugin --profile desktop add ./dsh-llm-gateway
 
 ### 从插件市场安装
 
-已上架三个独立插件市场，装好任一市场后直接搜 **DSH LLM gateway / 大模型网关** 安装，
-无需克隆仓库：
+社区插件市场都是独立索引，收录靠各站自己的抓取或人工审核，**不是发布到 npm 就自动出现**。
+下面是当前状态（揽取有延迟，以站内搜索 `dsh-llm-gateway` 为准）：
 
-| 市场 | 索引地址 | 安装市场本体 |
-|---|---|---|
-| 开放插件市场 dshopen.org | `https://dshopen.org/index.json` | `dsh plugin --profile <profile> add dsh-open-market` |
-| dsh-market | `https://cdn.jsdelivr.net/npm/dsh-plugin-catalog/index.json` | `dsh plugin --profile <profile> add dshmarket` |
-| dsh.so | `https://cdn.dsh.so/market/index.json` | 在「发现 → 索引源」里添加该地址 |
+| 市场 | 索引地址 | 收录状态 | 如何装市场本体 |
+|---|---|---|---|
+| dsh-market | `https://cdn.jsdelivr.net/npm/dsh-plugin-catalog/index.json` | ✅ 已收录 | `dsh plugin --profile <profile> add dshmarket` |
+| 开放插件市场 dshopen.org | `https://dshopen.org/index.json` | 已提交收录申请 | `dsh plugin --profile <profile> add dsh-open-market` |
+| dsh.so | `https://cdn.dsh.so/market/index.json` | 仓库符合收录条件，待在 `/submit/` 提交 | 在「发现 → 索引源」里添加该地址 |
 
 也可以在 **插件 → 发现 → 添加索引源** 里粘贴上面任一地址，再搜索安装。
+
+> 还没出现在索引里时，用上面的「克隆 + 本地安装」或直接
+> `dsh plugin --profile <profile> add @morgan9668/dsh-llm-gateway` 从 npm 装，不依赖任何市场。
 
 bundle 自带 `cordis.patch.yml`，安装时自动插入插件行，不需要手改 profile。
 装完 **重启 DSH**，网关才会开始监听。
