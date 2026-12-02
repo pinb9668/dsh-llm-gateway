@@ -113,15 +113,22 @@ with a single space to avoid upstream 11151 "empty content".
 
 ## Images
 
-Inline `data:image/…` and http(s) images are pulled out of the message body,
-saved through `ctx.attachments.saveImage()` and re-sent as one extra `user`
-message at the end of the turn, because Chat `tool` messages may not carry image
-blocks. The message they came from keeps a short placeholder so it does not
-become empty. Limits: 8 MB per image, `png` / `jpeg` / `webp` / `gif`, and a
+Current-turn inline `data:image/…` and http(s) images are pulled out of the
+message body, saved through `ctx.attachments.saveImage()` and re-sent as one
+extra `user` message at the end of the turn, because Chat `tool` messages may not
+carry image blocks. The message they came from keeps a short placeholder so it
+does not become empty. Limits: 8 MB per image, `png` / `jpeg` / `webp` / `gif`, and a
 15-second timeout when fetching a remote URL.
 
-Images inside a Responses `message` item are reduced to placeholder text; only
-`function_call_output` images are materialised as real attachments.
+Images are re-sent **only for the current turn**, defined as the last `user`
+message and everything after it. That keeps both images the user attached in
+this request and screenshots the tools returned during this request, while
+images from earlier turns are replaced with
+`[image from an earlier turn: …, not attached to this request, you cannot see it]`.
+Re-sending old images every turn used to burn the route image budget on stale
+screenshots and, worse, let the model mistake them for something the user just
+attached — it would then confidently describe a screenshot that this request
+never contained.
 
 ## Image budget
 
@@ -325,6 +332,13 @@ and `retry-after: 0`; a missing `content-length` (chunked upload) is still count
 `node tests/image-budget.mjs` runs four cases for the route image budget: oldest
 occurrences are omitted first while the newest are kept; a byte overflow also triggers
 omission; nothing is touched below the budget; and the result really fits.
+
+`node tests/current-turn-images.mjs` runs eight cases for the current-turn image
+rule: with no image in the current turn, historical images are degraded to a
+"you cannot see it" placeholder instead of being re-sent; this turn's user images
+and this turn's tool screenshots are both still delivered; the two mix correctly;
+Chat Completions and Responses behave identically; and a request that never had
+an image gets no extra synthetic `user` message.
 
 `node tests/auth.mjs` runs eleven cases for authentication and origin checks: the
 default requires no token; with `requireAuth` a missing or wrong token returns 401;

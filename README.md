@@ -56,6 +56,9 @@ DSH 里通常同时挂着好几家模型：官方 DeepSeek、腾讯 WorkBuddy、
 - **工具返回的截图能进模型** —— 图片从 `function_call_output` 里摘出来，经 DSH 附件服务落成真实附件，
   另起一条 user 消息送上（Chat 协议的 tool 消息不允许带图），并顺手把它压成附件的原消息里补一句占位，
   避免 tool 结果变空。
+- **图片只送本轮** —— 范围是“最后一条 user 消息及其之后”：本轮用户贴图与本轮工具截图都会送到模型眼前，
+  历史轮次的图只留一句“你看不到它”的占位文本。既不让旧图每轮重新占预算，也不给模型留下
+  “这张图我看过了”的错觉（否则它会顺着历史话头编出当次根本没发生过的观察）。
 - **失败可执行** —— 上游错误码映射成有意义的状态（402 余额 / 429 限流 / 400 上下文超长 / 400 工具不匹配 …），
   每条只带一句「重发有没有用、现在该做什么」。
 - **不该重试的明说不重试** —— 命中确定性失败时响应带 `x-should-retry: false`，
@@ -72,7 +75,7 @@ DSH 里通常同时挂着好几家模型：官方 DeepSeek、腾讯 WorkBuddy、
 | 协议转换 | Chat `messages` / Responses `input` → DSH 消息数组；`developer` 与 `system` 都作为 system 提示词 | 两条协议的形状差异全部在这里抹平 |
 | 工具配对修复 | 补缺结果的调用（占位正文 `(tool call was interrupted before it returned)`）、删孤儿 tool 结果、把 tool 结果挪到发起它的 assistant 之后 | 上游对不成对调用一律 `11148` |
 | 空段补位 | 空的 text 段填一个空格，整条消息没有块时补一个空格块 | 上游对空 text 段判 `11151 empty content` |
-| 图片落地 | 内联 `data:image/` 与 http(s) 图片摘出来，走 `ctx.attachments.saveImage()`，合成一条 user 消息追加到末尾 | tool 消息不能带图；base64 混在正文里会撑爆上下文 |
+| 图片落地 | 只把**本轮**（最后一条 user 消息及其之后）的内联 `data:image/` 与 http(s) 图片摘出来，走 `ctx.attachments.saveImage()`，合成一条 user 消息追加到末尾；更早轮次的图片降级成一句「你看不到这张图」的占位文本 | tool 消息不能带图；base64 混在正文里会撑爆上下文；历史图每轮重发既挤占预算，又会让模型把旧图当成用户这次刚贴的图 |
 | 图片预算 | 超出路由预算（默认 50 张 / 20 MB base64）时**从最老的开始省略**，换成占位文本 | 否则 DSH 适配器抛 `IMAGE_OFFLOAD_REQUIRED`，而它的会话级恢复链在无状态网关上永远修不好同一份历史 |
 | 调用上游 | `ctx.llm.stream({ provider, model, messages, reasoningEffort, maxTokens, temperature, tools })` | 唯一出口，凭据不经过网关 |
 | 回写 | 流式逐块转 SSE；非流式聚合后一次性返回；usage 按协议换算 | 客户端看到的永远是标准 OpenAI 形状 |
@@ -551,9 +554,11 @@ wire_api = "responses"
 - **无状态**：不支持 `previous_response_id` / `store` / 服务端会话，每轮都要重放完整历史。
 - **入站 `reasoning` 项被丢弃**：上游推理内容是加密私有载荷，不能回放；客户端要保留就自己存。
 - **出站推理只有 `summary`**：不产出 `encrypted_content`，严格校验该字段的客户端会认为没有推理内容。
-- **Responses 消息里的图片只变占位文本**：只有 `function_call_output` 里的图片会被落成真实附件。
-  这是有意的取舍——工具截图是刚需，用户贴图请走 DSH 应用内。
-- **所有图片都被集中到最后一条合成 user 消息**，原始出现位置不再保留。
+- **只有本轮的图片会真的送到模型眼前**：范围是**最后一条 user 消息及其之后**，
+  所以本轮你贴的图和本轮工具返回的截图都算。更早轮次的图片换成占位文本
+  `[image from an earlier turn: …, not attached to this request, you cannot see it]`，
+  模型据此知道“这张图我看不到”，不会顺着历史话头编出当次没发生过的观察。
+- **所有本轮图片都被集中到最后一条合成 user 消息**，原始出现位置不再保留。
 - **`max-tokens` 截断在 Responses 里报 `completed`**，不报 `incomplete`。
 - **被省略的图片不会自己回来**：图片总量超过 `maxRequestImages` / `maxRequestImageBytes` 时，
   网关从最老的开始换成占位文本 `[image omitted: over the route image budget]`。这是每次请求
@@ -578,6 +583,7 @@ npm test        # 等价于下面七条
 node tests/stream-failure.mjs
 node tests/body-limit.mjs
 node tests/image-budget.mjs
+node tests/current-turn-images.mjs
 node tests/auth.mjs
 node tests/notify.mjs
 node tests/notify-api.mjs
@@ -593,6 +599,10 @@ node tests/client.mjs
 
 `image-budget.mjs` 四个用例覆盖路由图片预算：数量超限时省略最老的并保留最新的；
 base64 字节超限时同样触发省略；未超限时一张不动；省略后确实落在预算内。
+
+`current-turn-images.mjs` 八个用例覆盖「只重发本轮图片」：本轮无图时历史图片一张都不落地
+（只留一句“你看不到它”的占位）；本轮用户贴图、本轮工具截图都照常落地；两张混合也都在；
+Chat Completions 与 Responses 同口径；全程无图时不追加任何合成 user 消息。
 
 `auth.mjs` 十一个用例覆盖认证与来源限制：默认不要求 token（升级不打断现有客户端）；
 `requireAuth` 打开后无 token / 错误 token 回 401；非白名单 Host 回 421；Origin 不在白名单

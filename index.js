@@ -262,7 +262,29 @@ function textBlock(text) {
   return { type: 'text', text };
 }
 
-function contentToBlocks(content) {
+/**
+ * 历史轮次的图片占位文本。
+ *
+ * 网关只把**本轮**的图片作为附件送上去（见 chatMessagesToDsh 的 currentTurnStart）。
+ * 更早轮次里的图片一律降级成这句话：既不带 base64（否则一张截图就能把上下文撑爆），
+ * 也不留一段含混的“已省略原始数据”——模型看见那种话会以为图还在、只是自己没看，
+ * 于是接着历史话头编出“截图里金币是 500”这类根本没发生过的观察。
+ * 明确写“没附上”，模型才知道该说不确定。
+ */
+const HISTORY_IMAGE_PLACEHOLDER = '[image from an earlier turn: not attached to this request, you cannot see it]';
+
+/** 历史图片的占位文本，尽量留下可读线索（媒体类型 / 地址），但丢掉 base64。 */
+function historyImageText(imageUrl) {
+  const mime = typeof imageUrl === 'string'
+    ? /^data:([^;,]+)/iu.exec(imageUrl)?.[1]
+    : undefined;
+  return mime === undefined
+    ? HISTORY_IMAGE_PLACEHOLDER
+    : `[image from an earlier turn: ${mime}, not attached to this request, you cannot see it]`;
+}
+
+function contentToBlocks(content, options = {}) {
+  const keepImages = options.keepImages !== false;
   if (typeof content === 'string') return content === '' ? [] : [textBlock(content)];
   if (!Array.isArray(content)) return [];
   const blocks = [];
@@ -278,7 +300,13 @@ function contentToBlocks(content) {
       const url = typeof part.image_url === 'object' && part.image_url !== null
         ? part.image_url.url
         : part.image_url ?? part.url;
-      if (typeof url === 'string' && url !== '') blocks.push({ type: 'image-url', url });
+      if (typeof url !== 'string' || url === '') continue;
+      // 历史轮次的图不重发：只留一句“你看不到它”。
+      if (!keepImages) {
+        blocks.push(textBlock(historyImageText(url)));
+        continue;
+      }
+      blocks.push({ type: 'image-url', url });
       continue;
     }
   }
@@ -286,13 +314,15 @@ function contentToBlocks(content) {
 }
 
 /**
- * 工具结果里的图片被挪进合成 user 消息时带的占位正文。
+ * 本轮图片被挪进合成 user 消息时带的占位正文。
  *
  * 与参考实现（misakano7545/workbuddy2api-panel 的 toolImagePlaceholder）同口径：
  * Chat 的 tool 消息不能带图，图片必须另起一条 user 消息送上去，
  * 而那条消息需要一句正文说明这些图是从哪来的。
+ *
+ * 措辞不能再写 “from tool result”：同一条合成消息也会捎上用户本轮自己贴的图。
  */
-const TOOL_IMAGE_PLACEHOLDER = '[image from tool result]';
+const CURRENT_TURN_IMAGE_PLACEHOLDER = '[image from this turn]';
 
 /** 一张内联图片（data URL / http URL）在文本里应该占多少字节才算「占位」。 */
 function isInlineImageUrl(value) {
@@ -694,9 +724,25 @@ function modelLabelOf(session) {
  * messages become DSH tool messages carrying the same call id.
  */
 export function chatMessagesToDsh(rawMessages, options = {}) {
+  const list = Array.isArray(rawMessages) ? rawMessages : [];
+
+  // 本轮起点：最后一条 user 消息。它之后的 assistant / tool 消息（即本轮模型
+  // 自己产生的工具截图）都算本轮；它之前的图属于历史，只留占位文本。
+  //
+  // 为什么按“最后一条 user”而不是“最后一条消息”切：Codex 每轮都会把整段历史
+  // 重发一遍，历史里的截图会一直跟到本轮请求里。全部落地的话，一是指令里那些
+  // 早就过时的截图每轮重新占掉图片预算（旧图把新图的预算挤掉，见 applyImageBudget），
+  // 二是模型会把它们当成“用户这次刚贴的图”，接着历史话头编出当下的观察。
+  let currentTurnStart = 0;
+  for (let i = 0; i < list.length; i += 1) {
+    if (list[i]?.role === 'user') currentTurnStart = i;
+  }
+
   const messages = [];
-  for (const raw of Array.isArray(rawMessages) ? rawMessages : []) {
+  for (let index = 0; index < list.length; index += 1) {
+    const raw = list[index];
     if (raw === null || typeof raw !== 'object') continue;
+    const keepImages = index >= currentTurnStart;
     switch (raw.role) {
       case 'system':
       case 'developer':
@@ -704,12 +750,12 @@ export function chatMessagesToDsh(rawMessages, options = {}) {
         messages.push({
           id: uuid(),
           role: 'system',
-          content: contentToBlocks(raw.content),
+          content: contentToBlocks(raw.content, { keepImages }),
           source: { kind: 'system-prompt' },
         });
         break;
       case 'assistant': {
-        const blocks = contentToBlocks(raw.content);
+        const blocks = contentToBlocks(raw.content, { keepImages });
         for (const call of Array.isArray(raw.tool_calls) ? raw.tool_calls : []) {
           const fn = call?.function;
           if (fn === undefined || fn === null) continue;
@@ -733,10 +779,11 @@ export function chatMessagesToDsh(rawMessages, options = {}) {
         const callId = raw.tool_call_id ?? raw.call_id ?? uuid();
         // 结构化 content（含图片 part）要原样带下去，供 materializeImages 提取；
         // 只有确实是纯字符串/纯文本数组时才走文本化。
-        const structured = Array.isArray(raw.content)
+        const structured = keepImages && Array.isArray(raw.content)
           && raw.content.some((part) => part !== null && typeof part === 'object'
             && (part.type === 'input_image' || part.type === 'image_url' || part.image_url !== undefined));
         // 需要先把 chat 形状的 part 归一成 DSH ContentBlock，图片才能被后续提取。
+        // 历史轮次的工具截图不重发，位置换成“你看不到它”的占位文本。
         const content = structured
           ? raw.content.map((part) => {
               if (part !== null && typeof part === 'object'
@@ -749,11 +796,13 @@ export function chatMessagesToDsh(rawMessages, options = {}) {
               const text = contentToText([part]);
               return textBlock(text);
             })
-          : [textBlock(contentToText(raw.content) || '(no output)')];
+          : Array.isArray(raw.content)
+            ? contentToBlocks(raw.content, { keepImages })
+            : [textBlock(contentToText(raw.content) || '(no output)')];
         messages.push({
           id: uuid(),
           role: 'tool',
-          content,
+          content: content.length === 0 ? [textBlock('(no output)')] : content,
           source: { kind: 'tool', callId },
           toolCallId: callId,
         });
@@ -763,7 +812,7 @@ export function chatMessagesToDsh(rawMessages, options = {}) {
         messages.push({
           id: uuid(),
           role: 'user',
-          content: contentToBlocks(raw.content),
+          content: contentToBlocks(raw.content, { keepImages }),
           source: { kind: 'user' },
         });
         break;
@@ -969,7 +1018,7 @@ async function materializeImages(chatMessages, options = {}) {
   out.push({
     id: uuid(),
     role: 'user',
-    content: [{ type: 'text', text: TOOL_IMAGE_PLACEHOLDER }, ...blocks],
+    content: [{ type: 'text', text: CURRENT_TURN_IMAGE_PLACEHOLDER }, ...blocks],
     source: { kind: 'user' },
   });
 
@@ -1037,9 +1086,15 @@ export function responsesToDsh(request, options = {}) {
       if (item.type === 'message' || typeof item.role === 'string') {
         const role = item.role ?? 'user';
         if (role === 'user' || role === 'assistant' || role === 'system' || role === 'developer') {
-          // 同样剥离内联图片：用户贴图时 content 里也是有 base64 的 part。
+          // 带图的 content 必须原样下传：图片是"本轮才有意义"的判断依据，
+          // 由 chatMessagesToDsh 按「最后一条 user 之后才算本轮」决定落地还是降级。
+          // 这里提前 textify 会把本轮贴的图也一起变成占位文本（旧行为）。
+          const hasImage = Array.isArray(item.content)
+            && item.content.some((part) => part !== null && typeof part === 'object'
+              && (part.type === 'input_image' || part.type === 'image_url'
+                || (part.image_url !== undefined && part.type !== 'text')));
           const content = Array.isArray(item.content)
-            ? contentToText(item.content, '图片')
+            ? (hasImage ? item.content : contentToText(item.content, '图片'))
             : item.content ?? '';
           chatMessages.push({ role, content });
         }
