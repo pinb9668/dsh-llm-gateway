@@ -172,4 +172,38 @@ export function catalogEntryFor(template, model, index) {
   return entry;
 }
 
+/**
+ * 网关**内部**模型条目 → `catalogEntryFor` 认识的 OpenAI 形状。
+ *
+ * **这条适配层来自一次真实事故**：`catalogEntryFor` 的入参契约是 `/v1/models`
+ * 的响应（`id` / `context_length` / `max_output_tokens` /
+ * `reasoning_supported_efforts`）。两份调用方拿到的并不是同一种东西：
+ *
+ *   - `build-dsh-catalog.cjs` 走 HTTP 拉 `/v1/models`，天然就是契约形状；
+ *   - `index.js` 的 `syncCodexCatalog()` 用的是内存里的 `listModels()`，
+ *     字段是 `publicId` / `contextWindow` / `maxTokens` / `slots`。
+ *
+ * 早期版本把内部条目直接喂进 `catalogEntryFor`，于是 `entry.slug = model.id`
+ * 取到 `undefined` —— `JSON.stringify` 会把值为 `undefined` 的字段整个丢掉，
+ * 落盘的目录里一条 `slug` 都没有。Codex 启动时解析这个文件，报
+ * ``missing field `slug` `` 并拒绝加载配置，界面上就是那句
+ * 「无法加载 ChatGPT 配置」。
+ *
+ * 翻译放在这里而不是调用方，是为了让两个入口继续共用同一份形状定义：
+ * 谁再往 `catalogEntryFor` 里塞内部条目，都只可能经过这个函数。
+ *
+ * @param {object} entry `listModels()` 返回的内部条目
+ * @returns {{id: string, name: string|undefined, context_length: number|undefined,
+ *            max_output_tokens: number|undefined, reasoning_supported_efforts: string[]}}
+ */
+export function fromInternalEntry(entry) {
+  return {
+    id: entry?.publicId,
+    name: entry?.name,
+    context_length: entry?.contextWindow,
+    max_output_tokens: entry?.maxTokens,
+    reasoning_supported_efforts: entry?.slots,
+  };
+}
+
 export { CODEX_ONLY_FIELDS, EFFORT_ORDER, EFFORT_ALIAS, CODEX_VISIBLE_EFFORTS };

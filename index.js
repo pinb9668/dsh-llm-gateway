@@ -22,7 +22,7 @@ import { createConfigStore } from './src/notify/store.js';
 import { starRepository } from './src/notify/star.js';
 import { installedConflicts } from './src/notify/peers.js';
 import { createStreamCollector, summarizeCollected, tapStream } from './src/notify/stream-tap.js';
-import { catalogEntryFor } from './src/codex-catalog.js';
+import { catalogEntryFor, fromInternalEntry } from './src/codex-catalog.js';
 
 export const name = 'dsh-llm-gateway';
 
@@ -2598,7 +2598,11 @@ export function apply(ctx, rawConfig) {
     // （与 `build-dsh-catalog.cjs` 用的是同一份 `catalogEntryFor`）。
     const template = existing.models.find((m) => m.tool_mode === undefined || m.tool_mode === null)
       ?? existing.models[0];
-    const nextModels = entries.map((entry, index) => catalogEntryFor(template, entry, index));
+    // `listModels()` 给的是内部形状（publicId/contextWindow/maxTokens/slots），
+    // 必须先翻译成 `catalogEntryFor` 认的 OpenAI 形状，否则 slug 会写成
+    // undefined 并被 JSON.stringify 丢掉，Codex 加载目录时直接报错。
+    const nextModels = entries.map((entry, index) =>
+      catalogEntryFor(template, fromInternalEntry(entry), index));
     const catalog = { ...existing, models: nextModels };
     const temporary = `${catalogPath}.${process.pid}.tmp`;
     writeFileSync(temporary, `${JSON.stringify(catalog, null, 2)}\n`, 'utf8');

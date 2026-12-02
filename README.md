@@ -522,6 +522,12 @@ wire_api = "responses"
    （它的 app-server 只在启动时读一次）。
 3. **默认档位以脚本为准**。脚本取 `EFFORT_ORDER` 里出现的最高档作为默认，不读网关的
    `reasoning_default_effort`；想换默认档就在 Codex 里手选。
+4. **`missing field \`slug\`` = 目录被写坏了**。ChatGPT 启动时弹「无法加载 ChatGPT 配置」，
+   报错指向 `dsh-llm-gateway-models.json` 的第 N 行，多半是这个原因。网关启动时会自动
+   同步这份目录（不用手动跑脚本），1.9.10 的自动同步曾经把内部字段（`publicId` /
+   `contextWindow` / `slots`）直接当成 `/v1/models` 的形状用，`slug` 写成 `undefined`
+   又被 `JSON.stringify` 丢掉，整份目录因此没有一条 `slug`。1.9.11 修掉了：
+   跑一次 `node build-dsh-catalog.cjs` 重新生成即可恢复，不用动 `config.toml`。
 
 ## 故障对照表
 
